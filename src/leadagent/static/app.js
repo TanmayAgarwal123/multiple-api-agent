@@ -1,0 +1,368 @@
+// SunPeak Voice Ops dashboard: leads, live call view, event timeline, results.
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const TOOL_LABELS = {
+  verify_address: ["Geocode address", "OpenStreetMap"],
+  estimate_savings: ["Solar estimate", "NREL PVWatts"],
+  check_availability: ["Survey slots", "Cal.com"],
+  book_appointment: ["Book site survey", "Cal.com"],
+  transfer_to_human: ["Warm transfer", "Twilio"],
+  add_to_dnc: ["Add to do-not-call", "DNC list"],
+  end_call: ["End call", "agent"],
+};
+const STEP_LABELS = {
+  summary: ["Summary + lead score", "LLM"],
+  crm: ["CRM sync", "HubSpot"],
+  email: ["Email recording", "Resend"],
+  slack: ["Slack alert", "Slack"],
+};
+
+const state = {
+  status: null,
+  callId: null,
+  live: false,
+  pc: null,
+  startedAt: null,
+  timer: null,
+  latencies: [],
+  tools: 0,
+  turns: 0,
+  pending: {}, // tool/step name -> timeline <li>
+};
+
+// ------------------------------------------------------------------ API
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+// --------------------------------------------------------------- header
+async function loadStatus() {
+  const s = (state.status = await api("/api/status"));
+  const pills = [];
+  for (const [k, ok] of Object.entries(s.voice)) pills.push(`<span class="pill ${ok ? "live" : "missing"}">${k}</span>`);
+  for (const [k, mode] of Object.entries(s.integrations)) pills.push(`<span class="pill ${mode === "live" ? "live" : ""}" title="${mode}">${k} · ${mode}</span>`);
+  $("#integrations").innerHTML = pills.join("");
+}
+
+// ---------------------------------------------------------------- leads
+async function loadLeads() {
+  const leads = await api("/api/leads");
+  const tpl = $("#lead-tpl");
+  const box = $("#leads");
+  box.innerHTML = "";
+  for (const lead of leads) {
+    const el = tpl.content.cloneNode(true);
+    el.querySelector(".lead-name").textContent = lead.name;
+    el.querySelector(".lead-meta").textContent = `${lead.phone} · ${lead.local_time ?? "?"} local`;
+    const chip = el.querySelector(".chip");
+    chip.textContent = lead.callable ? "callable" : "blocked";
+    chip.className = `chip ${lead.callable ? "ok" : "bad"}`;
+    const failed = lead.compliance.filter((c) => !c.passed).map((c) => c.detail);
+    el.querySelector(".lead-reason").textContent = failed.length ? failed.join(" · ") : lead.address;
+    el.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => startCall(lead, b.dataset.mode));
+      if (b.dataset.mode === "phone" && state.status && !state.status.phone_ready) b.title = "Twilio not configured";
+    });
+    box.appendChild(el);
+  }
+}
+
+async function loadCalls() {
+  const calls = await api("/api/calls");
+  $("#calls").innerHTML = calls.length
+    ? calls.map((c) => {
+        const cls = { completed: "ok", blocked: "bad", failed: "bad", in_progress: "sun", processing: "info", dialing: "info" }[c.status] || "";
+        const score = c.summary?.score != null ? ` · ${c.summary.score}` : "";
+        return `<div class="call-row ${c.id === state.callId ? "active" : ""}" data-id="${c.id}">
+          <span class="who">${esc(c.lead_name)}</span><span class="chip ${cls}">${esc(c.status)}${score}</span>
+          <span class="when">${new Date(c.created_at).toLocaleTimeString()} · ${esc(c.mode)}${c.disposition ? " · " + esc(c.disposition) : ""}</span>
+        </div>`;
+      }).join("")
+    : `<div class="hint" style="padding:4px 4px">No calls yet.</div>`;
+  document.querySelectorAll(".call-row").forEach((r) => r.addEventListener("click", () => openCall(r.dataset.id)));
+}
+
+// ------------------------------------------------------------ call flow
+function resetView(title, sub) {
+  $("#call-title").textContent = title;
+  $("#call-sub").textContent = sub;
+  $("#transcript").innerHTML = "";
+  $("#timeline").innerHTML = "";
+  $("#result").hidden = true;
+  Object.assign(state, { latencies: [], tools: 0, turns: 0, pending: {} });
+  renderMetrics();
+}
+
+async function startCall(lead, mode) {
+  if (state.live) return alert("A call is already in progress.");
+  resetView(`Calling ${lead.name}`, { phone: `Dialing ${lead.phone} via Twilio…`, browser: "Browser session: allow your microphone.", simulated: "Dry run: scripted lead, real APIs." }[mode]);
+  let res;
+  try {
+    res = await api("/api/calls", { method: "POST", body: JSON.stringify({ lead_id: lead.id, mode }) });
+  } catch (e) {
+    $("#call-sub").textContent = e.message;
+    return;
+  }
+  state.callId = res.call_id;
+  await openCall(res.call_id, { keepView: true });
+  if (res.status !== "dialing") {
+    $("#call-sub").textContent = res.reason;
+    loadCalls();
+    return;
+  }
+  setLive(true);
+  $("#hangup").hidden = mode === "simulated";
+  if (mode === "browser") {
+    try {
+      await connectBrowser(res.call_id);
+    } catch (e) {
+      $("#call-sub").textContent = `Could not start audio: ${e.message}`;
+      setLive(false);
+    }
+  }
+  loadCalls();
+}
+
+async function connectBrowser(callId) {
+  const pc = (state.pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] }));
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  // Pipecat's SmallWebRTC expects transceiver 0 = audio, 1 = video.
+  pc.addTransceiver(mic.getAudioTracks()[0], { direction: "sendrecv", streams: [mic] });
+  pc.addTransceiver("video", { direction: "sendrecv" });
+  pc.createDataChannel("chat");
+  pc.ontrack = (e) => { if (e.track.kind === "audio") $("#remote-audio").srcObject = new MediaStream([e.track]); };
+  pc.onconnectionstatechange = () => {
+    if (["disconnected", "failed", "closed"].includes(pc.connectionState)) endBrowser();
+  };
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((resolve) => {
+    if (pc.iceGatheringState === "complete") return resolve();
+    const check = () => pc.iceGatheringState === "complete" && resolve();
+    pc.addEventListener("icegatheringstatechange", check);
+    setTimeout(resolve, 2500);
+  });
+  const answer = await api(`/api/offer?call_id=${encodeURIComponent(callId)}`, {
+    method: "POST",
+    body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }),
+  });
+  await pc.setRemoteDescription(answer);
+  state.mic = mic;
+}
+
+function endBrowser() {
+  if (state.pc) { state.pc.close(); state.pc = null; }
+  if (state.mic) { state.mic.getTracks().forEach((t) => t.stop()); state.mic = null; }
+}
+
+function setLive(live) {
+  state.live = live;
+  $("#hangup").hidden = !live;
+  clearInterval(state.timer);
+  const t = $("#call-timer");
+  t.classList.toggle("running", live);
+  if (live) {
+    state.startedAt = Date.now();
+    t.textContent = "00:00";
+    state.timer = setInterval(() => {
+      const s = Math.floor((Date.now() - state.startedAt) / 1000);
+      t.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }, 500);
+  }
+}
+
+$("#hangup").addEventListener("click", async () => {
+  try { await api(`/api/calls/${state.callId}/hangup`, { method: "POST" }); } catch { endBrowser(); setLive(false); }
+});
+
+// ------------------------------------------------------- render history
+async function openCall(id, { keepView = false } = {}) {
+  const call = await api(`/api/calls/${id}`);
+  state.callId = id;
+  if (!keepView) resetView(call.lead?.name ?? "Call", `${call.mode} call · ${call.status}`);
+  else { $("#timeline").innerHTML = ""; $("#transcript").innerHTML = ""; }
+  for (const ev of call.events) handleEvent(ev, { replay: true });
+  if (call.summary && Object.keys(call.summary).length) renderResult(call);
+  document.querySelectorAll(".call-row").forEach((r) => r.classList.toggle("active", r.dataset.id === id));
+}
+
+// --------------------------------------------------------- live events
+function connectEvents() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/events`);
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.call_id === state.callId) handleEvent(ev);
+    if (["call_ended", "postcall_finished", "call_blocked", "call_failed", "call_connected"].includes(ev.kind)) loadCalls();
+  };
+  ws.onclose = () => setTimeout(connectEvents, 1500);
+}
+
+function addEvent(cls, title, source, body, t) {
+  const li = document.createElement("li");
+  li.className = `ev ${cls}`;
+  li.innerHTML = `<div class="ev-head"><span class="ev-title">${esc(title)}${source ? ` <span class="dim">· ${esc(source)}</span>` : ""}</span><span class="ev-t">${t != null ? `+${Number(t).toFixed(1)}s` : ""}</span></div><div class="ev-body">${body ?? ""}</div>`;
+  $("#timeline").appendChild(li);
+  li.scrollIntoView({ block: "nearest" });
+  return li;
+}
+
+function updateEvent(li, cls, body, extra) {
+  li.className = `ev ${cls}`;
+  li.querySelector(".ev-body").innerHTML = body;
+  if (extra) li.querySelector(".ev-t").textContent = extra;
+}
+
+function toolSummary(tool, r) {
+  if (!r.ok) return `<span style="color:var(--bad)">${esc(r.error)}</span>`;
+  switch (tool) {
+    case "verify_address": return `${esc(r.formatted_address)} — <b style="color:${r.in_service_area ? "var(--ok)" : "var(--bad)"}">${r.in_service_area ? "in service area" : "outside service area"}</b>`;
+    case "estimate_savings": return `<b style="color:var(--sun)">$${Number(r.estimated_annual_savings_usd).toLocaleString()}/yr</b> · ${r.recommended_system_kw} kW · ${r.bill_offset_percent}% offset`;
+    case "check_availability": return r.slots.map((s) => esc(s.when)).join("<br>");
+    case "book_appointment": return `Confirmed: <b>${esc(r.confirmed_for)}</b> <code>${esc(r.booking_id)}</code>`;
+    default: return esc(r.status ?? "done");
+  }
+}
+
+function handleEvent(ev, { replay = false } = {}) {
+  const d = ev.data || {};
+  switch (ev.kind) {
+    case "compliance_check":
+      addEvent(d.allowed ? "ok" : "bad", "Compliance gate", "TCPA",
+        `<div class="checks">${d.checks.map((c) => `<span class="chip ${c.passed ? "ok" : "bad"}" title="${esc(c.detail)}">${c.passed ? "✓" : "✗"} ${esc(c.name)}</span>`).join("")}</div>`);
+      break;
+    case "call_blocked":
+      addEvent("bad", "Call blocked — never dialed", "", esc(d.reason));
+      $("#call-sub").textContent = `Blocked: ${d.reason}`;
+      $("#call-title").textContent = $("#call-title").textContent.replace(/^Calling /, "Blocked: ");
+      break;
+    case "call_failed":
+      addEvent("bad", "Call failed", "", esc(d.reason));
+      if (!replay) setLive(false);
+      break;
+    case "crm_lookup":
+      addEvent("info", "CRM lookup", d.mode === "live" ? "HubSpot" : "mock CRM", d.error ? esc(d.error) : d.found ? `Existing contact · status ${esc(d.status)}` : "New lead — no prior record", d.t);
+      break;
+    case "dialing":
+      addEvent("info", "Dialing", "Twilio", `<code>${esc(d.twilio_sid)}</code>`, d.t);
+      break;
+    case "twilio_status":
+      addEvent("info", `Twilio: ${d.status}`, "", d.duration ? `${esc(d.duration)}s` : "");
+      break;
+    case "call_connected":
+      addEvent("ok", "Connected", { phone: "PSTN", browser: "WebRTC", simulated: "dry run" }[d.mode] ?? d.mode,
+        d.mode === "simulated" ? "Scripted lead · real tools + delivery · no voice" : "Pipeline: Deepgram → Claude → Cartesia", d.t);
+      if (!replay) $("#call-sub").textContent = d.mode === "simulated" ? "Dry run in progress" : "Live — Ava is speaking";
+      break;
+    case "transcript":
+      addBubble(d.role, d.text, d.interrupted, d.t);
+      break;
+    case "latency":
+      state.latencies.push(d.voice_to_voice_ms);
+      renderMetrics();
+      break;
+    case "tool_started": {
+      state.tools++;
+      renderMetrics();
+      const [label, src] = TOOL_LABELS[d.tool] || [d.tool, ""];
+      state.pending[d.tool] = addEvent("sun", label, src, `<code>${esc(JSON.stringify(d.args))}</code>`, d.t);
+      break;
+    }
+    case "tool_finished":
+    case "tool_failed": {
+      const li = state.pending[d.tool] || addEvent("", d.tool, "", "", d.t);
+      const ok = ev.kind === "tool_finished" && d.ok !== false;
+      const body = ev.kind === "tool_failed" ? `<span style="color:var(--bad)">${esc(d.error)}</span>` : toolSummary(d.tool, d.result);
+      updateEvent(li, ok ? "ok" : "bad", body, `${d.ms} ms`);
+      if (d.tool === "end_call" || d.tool === "add_to_dnc" || d.tool === "transfer_to_human") $("#m-dispo").textContent = d.tool === "end_call" ? "…" : d.tool.replace(/_/g, " ");
+      break;
+    }
+    case "call_ending":
+      addEvent("info", "Hanging up", "", `by ${esc(d.reason)}`, d.t);
+      break;
+    case "recording_saved":
+      addEvent("ok", "Recording saved", "stereo WAV", `${d.seconds}s · lead left / agent right`, d.t);
+      break;
+    case "call_ended":
+      addEvent("info", "Call ended", "", `disposition <b>${esc(d.disposition || "–")}</b> · ${d.turns} turns`, d.t);
+      $("#m-dispo").textContent = d.disposition || "–";
+      if (!replay) { setLive(false); endBrowser(); $("#call-sub").textContent = "Call over — delivering recording…"; }
+      break;
+    case "postcall_started":
+      addEvent("info", "Post-call pipeline", "", d.steps.join(" → "));
+      break;
+    case "postcall_step": {
+      const [label, src] = STEP_LABELS[d.step] || [d.step, ""];
+      const key = `step:${d.step}`;
+      if (d.status === "running") state.pending[key] = addEvent("sun", label, src, "running…");
+      else updateEvent(state.pending[key] || addEvent("", label, src, ""), d.status === "ok" ? "ok" : "bad", esc(d.detail));
+      break;
+    }
+    case "postcall_finished":
+      addEvent(d.ok ? "ok" : "bad", d.ok ? "Delivered" : "Delivery incomplete", "", d.ok ? "Recording, transcript and summary sent." : "Use retry from the result card.");
+      if (!replay) openCall(ev.call_id);
+      break;
+    case "pipeline_error":
+      addEvent("bad", "Pipeline error", "", "See server logs.");
+      break;
+  }
+}
+
+function addBubble(role, text, interrupted, t) {
+  const box = $("#transcript");
+  const b = document.createElement("div");
+  b.className = `bubble ${role === "agent" ? "agent" : "lead"} ${interrupted ? "interrupted" : ""}`;
+  b.innerHTML = `<div class="who"><span>${role === "agent" ? "Ava (AI)" : "Lead"}</span><span class="mono">+${Number(t).toFixed(1)}s</span></div><div class="text">${esc(text)}</div>`;
+  box.appendChild(b);
+  box.scrollTop = box.scrollHeight;
+  state.turns++;
+  renderMetrics();
+}
+
+function renderMetrics() {
+  const l = state.latencies;
+  $("#m-latency").textContent = l.length ? `${Math.round(l.reduce((a, b) => a + b, 0) / l.length)} ms` : "–";
+  $("#m-tools").textContent = state.tools;
+  $("#m-turns").textContent = state.turns;
+}
+
+function renderResult(call) {
+  const s = call.summary;
+  const est = call.facts?.solar_estimate;
+  const appt = call.facts?.appointment;
+  const color = s.score >= 70 ? "var(--ok)" : s.score >= 40 ? "var(--sun)" : "var(--bad)";
+  const facts = [
+    ["Qualified", s.qualified ? "Yes" : "No"],
+    ["Homeowner", s.homeowner],
+    ["Bill", s.monthly_bill_usd ? `$${Math.round(s.monthly_bill_usd)}/mo` : "–"],
+    ["Savings", est ? `$${est.annual_savings_usd.toLocaleString()}/yr` : "–"],
+    ["Survey", appt?.spoken ?? "–"],
+    ["Timeline", s.timeline],
+  ];
+  const delivery = Object.entries(call.delivery || {}).map(([k, v]) => `<span class="chip ${v.status === "ok" ? "ok" : "bad"}" title="${esc(v.detail)}">${v.status === "ok" ? "✓" : "✗"} ${esc(k)}</span>`).join("");
+  const failed = Object.values(call.delivery || {}).some((v) => v.status !== "ok");
+  const r = $("#result");
+  r.innerHTML = `
+    <div class="score" style="--p:${s.score};--c:${color}"><span>${s.score}</span></div>
+    <div>
+      <h3>${esc(call.disposition || "Result")} <span class="dim">· next: ${esc(s.next_action)}</span></h3>
+      <p>${esc(s.summary)}</p>
+      <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+      <div class="delivery">${delivery}${failed ? `<button class="btn" id="retry">Retry failed</button>` : ""}</div>
+      ${call.recording_url ? `<audio controls src="${call.recording_url}"></audio>` : ""}
+    </div>`;
+  r.hidden = false;
+  $("#m-dispo").textContent = call.disposition || "–";
+  const retry = $("#retry");
+  if (retry) retry.onclick = async () => { retry.disabled = true; await api(`/api/calls/${call.id}/retry`, { method: "POST" }); openCall(call.id); };
+}
+
+// ----------------------------------------------------------------- boot
+(async function boot() {
+  $("#transcript").innerHTML = `<div class="empty">Start a call with a lead. The live transcript shows up here, and every API call appears in the timeline on the right.</div>`;
+  await loadStatus();
+  await Promise.all([loadLeads(), loadCalls()]);
+  connectEvents();
+  setInterval(loadLeads, 30000); // local times / calling windows move
+})();

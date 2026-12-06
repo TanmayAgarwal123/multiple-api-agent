@@ -1,0 +1,42 @@
+[project]
+name = "leadagent"
+version = "0.1.0"
+description = "Outbound lead-qualification voice agent (Pipecat + Twilio + Claude) that calls multiple APIs and delivers the recording"
+readme = "README.md"
+authors = [
+    { name = "Tanmay Agarwal", email = "95555693+TanmayAgarwal123@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=1.17.0",
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "pipecat-ai[anthropic,cartesia,deepgram,silero,webrtc,websocket]>=1.18.0",
+    "pydantic-settings>=2.16.4",
+    "python-multipart>=0.0.34",
+    "sqlmodel>=0.0.50",
+    "twilio>=9.14.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.3,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[project.scripts]
+leadagent = "leadagent.server:main"
+
+[tool.ruff]
+line-length = 120

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SunPeak Voice Ops</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">SunPeak Solar <span class="dim">/ Voice Ops</span></div>
+        <div class="brand-sub">Outbound qualification agent "Ava"</div>
+      </div>
+    </div>
+    <div id="integrations" class="pills" aria-label="Integration status"></div>
+  </header>
+
+  <main class="grid">
+    <!-- Leads + history -->
+    <section class="panel leads">
+      <div class="panel-head"><h2>Leads</h2><span class="hint">compliance checked live</span></div>
+      <div id="leads" class="list"></div>
+      <div class="panel-head"><h2>Recent calls</h2></div>
+      <div id="calls" class="list calls"></div>
+    </section>
+
+    <!-- Live call -->
+    <section class="panel live">
+      <div class="call-header">
+        <div>
+          <div id="call-title" class="call-title">No active call</div>
+          <div id="call-sub" class="call-sub">Pick a lead and start a call.</div>
+        </div>
+        <div class="call-actions">
+          <span id="call-timer" class="timer">00:00</span>
+          <button id="hangup" class="btn danger" hidden>Hang up</button>
+        </div>
+      </div>
+      <div class="metrics">
+        <div class="metric"><span class="label">Voice-to-voice</span><span id="m-latency" class="value">–</span></div>
+        <div class="metric"><span class="label">Tool calls</span><span id="m-tools" class="value">0</span></div>
+        <div class="metric"><span class="label">Turns</span><span id="m-turns" class="value">0</span></div>
+        <div class="metric"><span class="label">Disposition</span><span id="m-dispo" class="value">–</span></div>
+      </div>
+      <div id="transcript" class="transcript" aria-live="polite"></div>
+      <div id="result" class="result" hidden></div>
+      <audio id="remote-audio" autoplay></audio>
+    </section>
+
+    <!-- Event timeline -->
+    <section class="panel timeline-panel">
+      <div class="panel-head"><h2>Timeline</h2><span class="hint">every API call, as it happens</span></div>
+      <ol id="timeline" class="timeline"></ol>
+    </section>
+  </main>
+
+  <template id="lead-tpl">
+    <article class="lead">
+      <div class="lead-top">
+        <div>
+          <div class="lead-name"></div>
+          <div class="lead-meta mono"></div>
+        </div>
+        <span class="chip"></span>
+      </div>
+      <div class="lead-reason"></div>
+      <div class="lead-actions">
+        <button class="btn primary" data-mode="browser">Talk in browser</button>
+        <button class="btn" data-mode="phone">Call phone</button>
+        <button class="btn ghost" data-mode="simulated" title="Scripted conversation: real APIs, no voice">Dry run</button>
+      </div>
+    </article>
+  </template>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>
