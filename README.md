@@ -1,5 +1,7 @@
 # SunPeak Voice Agent: outbound lead qualification over the phone
 
+**[Take a call from Ava in your browser](https://tanmayagarwal123.github.io/multiple-api-agent/)**. No keys or sign-up. The showcase in `site/` is a static browser edition: a scripted conversation with pre-recorded voice lines, a live address search, live aerial photo and live NREL solar estimate, and a stereo recording you can download. The full agent below holds open conversations with Claude, Deepgram and Cartesia.
+
 **Ava** is a voice AI agent that calls a solar lead, qualifies them, and uses **several real APIs
 during the call**. She checks the address, quotes real solar savings, and books a site survey.
 She can also transfer to a human. When the call ends, the **recording, transcript, summary and

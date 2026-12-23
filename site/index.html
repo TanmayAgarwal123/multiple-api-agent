@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ava makes the call: an AI voice agent you can talk to</title>
+<meta name="description" content="Pick up a call from Ava, an AI sales agent. She finds your roof from above, runs live solar numbers, books a survey and hands you the recording.">
+<meta property="og:title" content="Ava makes the call">
+<meta property="og:description" content="An AI sales agent you can talk to in your browser. She finds your roof, runs the solar numbers and hands you the recording.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tanmayagarwal123.github.io/multiple-api-agent/">
+<meta property="og:image" content="https://tanmayagarwal123.github.io/multiple-api-agent/assets/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ff3b1f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ff3b1f'/%3E%3Cpath d='M7 12v8M13 6v20M19 10v12M25 13v6' stroke='%230a0a0a' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>document.documentElement.classList.add('js')</script>
+<link rel="preconnect" href="https://api.fontshare.com">
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
+<link href="https://api.fontshare.com/v2/css?f[]=roundo@400,500,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <nav class="nav" aria-label="Main">
+    <a href="#top" class="mark">Ava</a>
+    <div><a class="link hide-s" href="#how">How it works</a><a class="link hide-s" href="#break">Break her</a><a class="link" href="https://github.com/TanmayAgarwal123/multiple-api-agent">Code</a></div>
+  </nav>
+  <h1 class="lines" id="top">
+    <span class="line"><span data-line style="--i:0">Ava makes</span></span>
+    <span class="line"><span data-line class="w" style="--i:1">the call</span></span>
+  </h1>
+  <div class="hero-side" data-rise style="--i:7">
+    <p>An AI voice agent that phones solar leads, finds their roof, runs the numbers, books the survey and sends the recording.</p>
+    <div class="acts">
+      <a class="button ink" href="#call" data-startcall>Answer her call</a>
+      <button class="button ghost" id="playSample" aria-pressed="false">Hear a sample</button>
+    </div>
+  </div>
+  <div class="tape" data-rise style="--i:9">
+    <p class="cap" id="sampleCap">The sample call in two channels: the lead in white, Ava in black.</p>
+    <canvas id="sampleWave" role="img" aria-label="Waveform of the sample call. The lead is on the upper channel, Ava on the lower."></canvas>
+  </div>
+</header>
+
+<main>
+<section class="call" id="call" aria-labelledby="callh" data-state="idle">
+  <div class="sky">
+    <img class="sky-base" src="assets/rooftops.jpg" width="2000" height="1170" alt="Aerial view of curving streets and rooftops in Sun City, Arizona">
+    <div class="sky-roof" id="roof" role="img" aria-label=""></div>
+    <div class="sky-dim"></div>
+    <div class="sky-in">
+      <div class="sky-head">
+        <h2 id="callh">Pick up, it’s Ava</h2>
+        <p id="callsub">She’ll ask where you live, then find it from above. Turn your sound on.</p>
+        <button class="button red" id="start">Start the call</button>
+      </div>
+      <ol class="log" id="log" aria-label="What Ava is doing"></ol>
+    </div>
+    <canvas id="liveWave" aria-hidden="true"></canvas>
+  </div>
+  <div class="split">
+    <div class="you">
+      <div class="who"><strong>You</strong><span id="youState">The lead, left channel</span></div>
+      <p class="said" id="youLine">Tap an answer, type one, or say it out loud.</p>
+      <div class="chips" id="chips"></div>
+      <form class="type" id="typeForm" hidden>
+        <label class="sr-only" for="typeIn">Your answer</label>
+        <input id="typeIn" autocomplete="off" placeholder="Type anything">
+        <button class="button white" type="submit">Say it</button>
+      </form>
+      <div class="microw"><button class="link-plain" id="mic" aria-pressed="false">Use my microphone</button><span id="micNote"></span></div>
+    </div>
+    <div class="ava">
+      <div class="who"><strong>Ava</strong><span id="avaState">The agent, right channel</span></div>
+      <p class="said big" id="avaLine" aria-live="polite">Interrupt me, ask if I’m a robot, or tell me to stop calling. I’ll handle it.</p>
+      <div class="callbar"><span id="clock" class="nums">0:00</span><button class="button ink" id="hang" disabled>Hang up</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="result" id="result" hidden aria-labelledby="resh">
+  <div class="res-top">
+    <h2 id="resh">What sales gets</h2>
+    <p id="resSum"></p>
+  </div>
+  <div class="rec">
+    <button class="button red" id="recPlay">Play your call</button>
+    <canvas id="recWave" role="img" aria-label="Waveform of your call. Click to jump."></canvas>
+    <p class="cap" id="recCap"></p>
+  </div>
+  <div class="res-grid">
+    <div class="score"><span id="score" class="nums">0</span><p>Lead score out of 100, from the same rules the agent falls back on.</p></div>
+    <dl id="facts"></dl>
+    <div class="trans"><h3>Transcript</h3><div id="trans" tabindex="0" role="region" aria-label="Call transcript"></div></div>
+  </div>
+  <div class="acts">
+    <a class="button ink" id="dlWav" download="ava-call.wav">Download the recording</a>
+    <a class="button grey" id="dlJson" download="ava-lead.json">Download the CRM record</a>
+    <button class="button grey" id="again">Call me again</button>
+  </div>
+</section>
+
+<section class="why" aria-labelledby="whyh">
+  <img src="assets/switchboard.jpg" width="1920" height="1476" loading="lazy" alt="Women in headsets working a long telephone switchboard, 1940s">
+  <div class="why-text">
+    <h2 id="whyh" data-reveal>Somebody has to ring back</h2>
+    <p data-reveal>A homeowner asks for a solar quote. Then someone has to call at a legal hour, ask the same five questions, look up the roof, find a free slot and type it all into the CRM. Ava does that whole job, and says she’s an AI in her first sentence.</p>
+  </div>
+</section>
+
+<section class="how" id="how" aria-labelledby="howh">
+  <div class="how-l">
+    <h2 id="howh"><span id="howA">First she checks</span><br><span id="howB">she’s allowed</span></h2>
+    <p id="howP"></p>
+  </div>
+  <div class="how-r"><div class="frag" id="frag" data-ui></div></div>
+  <div class="how-s">
+    <div class="track" aria-hidden="true"><i id="fill"></i></div>
+    <input type="range" id="stage" min="0" max="3" step="1" value="0" aria-label="Stage of the call" aria-valuetext="Check">
+    <div class="names" id="names"><button data-i="0">Check</button><button data-i="1">Talk</button><button data-i="2">Look up</button><button data-i="3">Deliver</button></div>
+  </div>
+</section>
+
+<section class="break" id="break" aria-labelledby="brh">
+  <div class="bhead"><h2 id="brh" data-reveal>Try to break her</h2><p data-reveal>Flip a switch to see what the agent does when things go wrong.</p></div>
+  <div id="bands"></div>
+</section>
+
+<section class="dash" aria-labelledby="dashh">
+  <div class="dash-t">
+    <h2 id="dashh" data-reveal>Every step on screen</h2>
+    <p data-reveal>The operations dashboard streams the transcript, each API call with its timing, and what got delivered. This is a scripted dry run: live map and solar services, stand-in CRM, email and Slack.</p>
+  </div>
+  <div class="dash-pics">
+    <img data-reveal src="assets/dashboard.jpg" width="2160" height="1290" loading="lazy" alt="The dashboard after a dry run: lead list, transcript, a score of 100 and a timeline of API calls">
+  </div>
+</section>
+
+<section class="parts" aria-labelledby="ph">
+  <div class="tiles">
+    <div class="tile lead-t"><h2 id="ph">Fourteen parts, one call</h2><p>Each outside service has a live version and a stand-in, so the project runs with no keys at all.</p></div>
+    <div class="tile"><h3>Pipecat</h3><p>Runs the real-time audio pipeline</p></div>
+    <div class="tile"><h3>Claude</h3><p>Decides what to say and do next</p></div>
+    <div class="tile"><h3>Deepgram</h3><p>Turns speech into text</p></div>
+    <div class="tile"><h3>Cartesia</h3><p>Gives the agent a voice</p></div>
+    <div class="tile"><h3>Silero</h3><p>Hears when you start and stop</p></div>
+    <div class="tile"><h3>Twilio</h3><p>Dials phones, transfers to people</p></div>
+    <div class="tile"><h3>OpenStreetMap</h3><p>Finds the address</p></div>
+    <div class="tile"><h3>NREL PVWatts</h3><p>Models the sunlight on it</p></div>
+    <div class="tile"><h3>Cal.com</h3><p>Offers and books the survey</p></div>
+    <div class="tile"><h3>HubSpot</h3><p>Keeps the lead’s record</p></div>
+    <div class="tile"><h3>Resend</h3><p>Emails the recording</p></div>
+    <div class="tile"><h3>Slack</h3><p>Tells the sales team</p></div>
+    <div class="tile"><h3>FastAPI</h3><p>Serves calls and live events</p></div>
+    <div class="tile"><h3>SQLite</h3><p>Stores every event</p></div>
+  </div>
+</section>
+
+<section class="faq" aria-labelledby="faqh">
+  <h2 id="faqh">Fair questions</h2>
+  <div class="qs">
+    <details name="q" open><summary>Is this page the full agent?</summary><p>It’s a browser edition. Here the conversation follows a script and Ava’s lines are recorded ahead of time with an open voice model, so anyone can try it free. The full agent in the repository uses Claude, Deepgram and Cartesia to hold an open conversation.</p></details>
+    <details name="q"><summary>Which parts here are live?</summary><p>The address search, the solar estimate and the photo of any address you type come from live public services while you’re on the call. Photos of the three suggested cities are saved with the page. The calendar, the CRM record and the booking are samples, and nothing is sent to anyone.</p></details>
+    <details name="q"><summary>What happens to my address and voice?</summary><p>The place you name goes to OpenStreetMap, and its coordinates go to USGS and NREL. The recording is made in your browser and stays there. If you turn the microphone on, some browsers send speech to their maker to turn it into text.</p></details>
+    <details name="q"><summary>How is the saving worked out?</summary><p>NREL says how much power one kilowatt of panels makes in a year at that spot. Ava sizes a system to cover your bill at 30 cents a kilowatt-hour, up to 15 kilowatts. It’s an estimate, not a quote.</p></details>
+    <details name="q"><summary>Why record in two channels?</summary><p>With the lead on the left and the agent on the right, you can study each side alone: who talked more, who interrupted, what was missed.</p></details>
+    <details name="q"><summary>Is SunPeak Solar real?</summary><p>No. The company and its leads are made up for this project. The code is real, tested and open.</p></details>
+  </div>
+</section>
+
+<section class="cta" aria-labelledby="ctah">
+  <h2 id="ctah">Where’s your roof?</h2>
+  <form id="ctaForm">
+    <label class="sr-only" for="ctaIn">US city or street address</label>
+    <input id="ctaIn" placeholder="Phoenix, Arizona" autocomplete="off">
+    <button class="button ink" type="submit">Have Ava call</button>
+  </form>
+  <p>Any US city or street address. Ava will offer it as your answer when she asks.</p>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="ft a"><p>Designed and built by Tanmay Agarwal.</p></div>
+  <div class="ft b"><a class="link" href="#call">Take the call</a><a class="link" href="#how">How it works</a><a class="link" href="#break">Break her</a></div>
+  <div class="ft c"><p class="credits">Aerial photos: USGS The National Map, public domain. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Solar model: NREL PVWatts. Switchboard: “<a href="https://commons.wikimedia.org/w/index.php?curid=131249837">WAC telephone switchboard operators</a>” by PhotosNormandie, <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC BY-SA 2.0</a>. Voices: Kokoro, Apache 2.0.</p></div>
+  <div class="ft d"><span>Ava</span></div>
+  <a class="ft e" href="https://github.com/TanmayAgarwal123/multiple-api-agent"><span>Read the code</span><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 40 40 8M14 8h26v26" fill="none" stroke="currentColor" stroke-width="5"/></svg></a>
+</footer>
+<script src="assets/lines.js"></script>
+<script src="assets/sample.js"></script>
+<script src="ava.js"></script>
+</body>
+</html>
