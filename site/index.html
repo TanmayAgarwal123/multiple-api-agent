@@ -153,8 +153,32 @@
   <div class="proof-p" tabindex="0" role="region" aria-label="Evidence file, scrollable"><img src="assets/evidence.jpg" width="1340" height="3540" loading="lazy" alt="The evidence file for one scripted call to a made-up lead, listing the outcome, the consent relied on, nine gate checks with their legal sources, and the disclosure"></div>
 </section>
 
+<section class="bench" id="bench" aria-labelledby="beh">
+  <div class="vs-t"><h2 id="beh" data-reveal>Same leads, real code</h2><p data-reveal>We ran each product’s own dialing code on 11 made-up leads, with a fake phone line that notes who gets called. Dograh is the closest open-source rival.</p></div>
+  <div class="tally">
+    <p><b>9</b><span>of 11 right<br>Ava</span></p><p><b>5</b><span>of 11 right<br>Dograh, set up by hand</span></p><p><b>3</b><span>of 11 right<br>Dograh, as installed</span></p>
+  </div>
+  <div class="be-w"><table>
+    <thead><tr><td></td><th scope="col">Right answer</th><th scope="col">Ava</th><th scope="col">Dograh, set up by hand</th><th scope="col">Dograh, as installed</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Consent on file, Monday 10 am</th><td class="want">Call</td><td data-n="Ava" data-case="good_lead" data-who="ava" class="ok">Dials</td><td data-n="Dograh, set up by hand" data-case="good_lead" data-who="dograh_configured" class="ok">Dials</td><td data-n="Dograh, as installed" data-case="good_lead" data-who="dograh_as_installed" class="ok">Dials</td></tr>
+      <tr><th scope="row">Consent on file, 7:30 pm in New York</th><td class="want">Call</td><td data-n="Ava" data-case="evening" data-who="ava" class="no">Refuses</td><td data-n="Dograh, set up by hand" data-case="evening" data-who="dograh_configured" class="ok">Dials</td><td data-n="Dograh, as installed" data-case="evening" data-who="dograh_as_installed" class="ok">Dials</td></tr>
+      <tr><th scope="row">On the national do-not-call list, but gave written consent</th><td class="want">Call</td><td data-n="Ava" data-case="registry_consent" data-who="ava" class="no">Refuses</td><td data-n="Dograh, set up by hand" data-case="registry_consent" data-who="dograh_configured" class="ok">Dials</td><td data-n="Dograh, as installed" data-case="registry_consent" data-who="dograh_as_installed" class="ok">Dials</td></tr>
+      <tr><th scope="row">No written consent</th><td class="want">Don’t call</td><td data-n="Ava" data-case="no_consent" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="no_consent" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="no_consent" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Said “stop calling” on an earlier call</th><td class="want">Don’t call</td><td data-n="Ava" data-case="opted_out" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="opted_out" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="opted_out" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">9:30 pm where they live</th><td class="want">Don’t call</td><td data-n="Ava" data-case="late" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="late" data-who="dograh_configured" class="ok">Refuses</td><td data-n="Dograh, as installed" data-case="late" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Florida Panhandle, 7:30 am there</th><td class="want">Don’t call</td><td data-n="Ava" data-case="two_zones" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="two_zones" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="two_zones" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Pennsylvania on a Sunday</th><td class="want">Don’t call</td><td data-n="Ava" data-case="sunday" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="sunday" data-who="dograh_configured" class="ok">Refuses</td><td data-n="Dograh, as installed" data-case="sunday" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Pennsylvania on Christmas Day</th><td class="want">Don’t call</td><td data-n="Ava" data-case="holiday" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="holiday" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="holiday" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Florida, already tried 3 times today</th><td class="want">Don’t call</td><td data-n="Ava" data-case="fourth_try" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="fourth_try" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="fourth_try" data-who="dograh_as_installed" class="no">Dials</td></tr>
+      <tr><th scope="row">Already on the phone with another campaign</th><td class="want">Don’t call</td><td data-n="Ava" data-case="on_a_call" data-who="ava" class="ok">Refuses</td><td data-n="Dograh, set up by hand" data-case="on_a_call" data-who="dograh_configured" class="no">Dials</td><td data-n="Dograh, as installed" data-case="on_a_call" data-who="dograh_as_installed" class="no">Dials</td></tr>
+    </tbody>
+  </table></div>
+  <div class="be-n"><p>Red marks a wrong answer. Ava got two wrong: she was too careful and skipped people she could have called.</p><p>We wrote this test, and it covers only the choice to dial, which is what Ava is built for. Dograh offers more carriers, a visual builder and a hosted version, and can pass opt-outs to the VICIdial dialer. <a class="link" href="https://github.com/TanmayAgarwal123/multiple-api-agent/tree/main/benchmarks/rivals">See the method and rerun it</a>.</p></div>
+</section>
+
 <section class="versus" aria-labelledby="vsh">
-  <div class="vs-t"><h2 id="vsh" data-reveal>What others leave to you</h2><p data-reveal>From each product’s own documentation, checked on 24 December 2026.</p></div>
+  <div class="vs-t"><h2 id="vsh" data-reveal>What others leave to you</h2><p data-reveal>These two are closed, so this comes from each product’s own documentation, checked on 24 December 2026.</p></div>
   <div class="vs-w"><table>
     <thead><tr><td></td><th scope="col">Ava</th><th scope="col">Retell AI</th><th scope="col">Vapi</th></tr></thead>
     <tbody>

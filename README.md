@@ -1,6 +1,6 @@
 # SunPeak Voice Agent: a phone agent that has to justify every call
 
-**[Take a call from Ava in your browser](https://tanmayagarwal123.github.io/multiple-api-agent/)**. No keys or sign-up. The showcase in `site/` is a static browser edition: a scripted conversation with pre-recorded voice lines, a live address search, live aerial photo and live NREL solar estimate, and a stereo recording you can download. The full agent below holds open conversations with Claude, Deepgram and Cartesia.
+**[Take a call from Ava in your browser](https://ava-voice-agent.netlify.app)** ([mirror](https://tanmayagarwal123.github.io/multiple-api-agent/)). No keys or sign-up. The showcase in `site/` is a static browser edition: a scripted conversation with pre-recorded voice lines, a live address search, live aerial photo and live NREL solar estimate, and a stereo recording you can download. The full agent below holds open conversations with Claude, Deepgram and Cartesia.
 
 **Ava** is a voice AI agent that calls a solar lead, qualifies them and books a site survey, using **several real
 APIs during the call**. Afterwards the **recording, transcript, summary and lead score** go out by **email, Slack and
@@ -117,14 +117,19 @@ file. Remove it before you call anyone else.
 
 ## Compared with other products
 
-Checked on **23 December 2026** from public docs. Nobody here bought or phoned these products. The full review of 50
-products is in **[docs/COMPETITORS.md](docs/COMPETITORS.md)**.
+**Tested.** The same 11 made-up leads went through each product's own dialing code, with a fake phone line. Right answers:
+**Ava 9**, **Dograh 5** with every state's hours typed in by hand, **Dograh 3** as installed. Ava's two mistakes were
+refusing calls she could have made. We wrote the test and it covers only the decision to dial. See
+**[benchmarks/rivals](benchmarks/rivals/README.md)**.
+
+**From their docs.** Hosted products need accounts, so the rest was read on 23 and 24 December 2026, not run. The full
+review of 50 products is in **[docs/COMPETITORS.md](docs/COMPETITORS.md)**.
 
 | | What their docs say | Here |
 |---|---|---|
 | [Retell AI](https://docs.retellai.com/dialer/compliance-checks.md) | Does not verify consent or enforce legal hours, infers the timezone from the area code, and lets unknown screening results pass | Stored consent and state hours are required. Unknown means no call |
 | [Vapi](https://docs.vapi.ai/outbound-campaigns/scheduling-and-lifecycle.md) | Leaves consent and calling hours to the customer. A pre-dial webhook lets the customer build a gate | The gate is built in, and there is no other way to dial |
-| [Dograh](https://docs.dograh.com/core-concepts/campaigns.md) (open source) | The campaign docs show no consent or do-not-call handling. We did not review all of its code | Built in and on by default |
+| [Dograh](https://docs.dograh.com/core-concepts/campaigns.md) (open source) | The campaign docs show no consent or do-not-call check, and none ran in our test | Built in and on by default |
 
 Clerk AI, Convoso and Drips also say they handle calling compliance, but their public pages do not explain how in enough
 detail to compare.

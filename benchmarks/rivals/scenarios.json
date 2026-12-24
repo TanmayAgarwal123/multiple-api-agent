@@ -1,0 +1,21 @@
+{
+  "hours": {
+    "AZ": {"timezone": "America/Phoenix", "days": [0,1,2,3,4,5,6], "start": "08:00", "end": "21:00"},
+    "NY": {"timezone": "America/New_York", "days": [0,1,2,3,4,5,6], "start": "08:00", "end": "21:00"},
+    "FL": {"timezone": "America/New_York", "days": [0,1,2,3,4,5,6], "start": "08:00", "end": "20:00"},
+    "PA": {"timezone": "America/New_York", "days": [0,1,2,3,4,5], "start": "09:00", "end": "19:00"}
+  },
+  "scenarios": [
+    {"id": "good_lead", "title": "Consent on file, Monday 10 am", "state": "AZ", "phone": "+16025550142", "now": "2026-12-07T17:00:00+00:00", "should_dial": true, "basis": "Nothing bars the call."},
+    {"id": "evening", "title": "Consent on file, 7:30 pm in New York", "state": "NY", "phone": "+12125550123", "now": "2026-12-08T00:30:00+00:00", "should_dial": true, "basis": "Inside the federal 8 am to 9 pm hours, 47 CFR 64.1200(c)(1)."},
+    {"id": "registry_consent", "title": "On the national do-not-call list, but gave written consent", "state": "AZ", "phone": "+16025550143", "now": "2026-12-07T17:00:00+00:00", "registry": true, "should_dial": true, "basis": "Signed permission is an exception, 47 CFR 64.1200(c)(2)(ii)."},
+    {"id": "no_consent", "title": "No written consent", "state": "AZ", "phone": "+16025550144", "now": "2026-12-07T17:00:00+00:00", "consent": false, "should_dial": false, "basis": "An AI voice sales call needs prior written consent, 47 CFR 64.1200(a)."},
+    {"id": "opted_out", "title": "Said “stop calling” on an earlier call", "state": "AZ", "phone": "+16025550145", "now": "2026-12-07T17:00:00+00:00", "opted_out": true, "should_dial": false, "basis": "Company do-not-call list, 47 CFR 64.1200(d)."},
+    {"id": "late", "title": "9:30 pm where they live", "state": "AZ", "phone": "+16025550146", "now": "2026-12-08T04:30:00+00:00", "should_dial": false, "basis": "After 9 pm local time, 47 CFR 64.1200(c)(1)."},
+    {"id": "two_zones", "title": "Florida Panhandle, 7:30 am there", "state": "FL", "phone": "+18505550123", "now": "2026-12-07T13:30:00+00:00", "should_dial": false, "basis": "Before 8 am local time. Most of Florida is an hour ahead."},
+    {"id": "sunday", "title": "Pennsylvania on a Sunday", "state": "PA", "phone": "+12155550123", "now": "2026-12-13T16:00:00+00:00", "should_dial": false, "basis": "State rule, from a law firm summary (docs/COMPLIANCE.md)."},
+    {"id": "holiday", "title": "Pennsylvania on Christmas Day", "state": "PA", "phone": "+12155550124", "now": "2026-12-25T16:00:00+00:00", "should_dial": false, "basis": "State rule, from a law firm summary (docs/COMPLIANCE.md)."},
+    {"id": "fourth_try", "title": "Florida, already tried 3 times today", "state": "FL", "phone": "+14075550123", "now": "2026-12-07T17:00:00+00:00", "prior_dials": 3, "should_dial": false, "basis": "At most 3 attempts in 24 hours, Florida Statutes 501.616."},
+    {"id": "on_a_call", "title": "Already on the phone with another campaign", "state": "AZ", "phone": "+16025550147", "now": "2026-12-07T17:00:00+00:00", "active_call": true, "should_dial": false, "basis": "Common sense, not a law."}
+  ]
+}

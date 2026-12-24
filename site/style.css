@@ -128,6 +128,16 @@ dl{display:grid;align-content:space-between;gap:.8rem}dl div{display:grid;grid-t
 .proof h2{font-size:clamp(2.25rem,1.2rem + 3vw,4.2rem)}
 .proof-p{height:100svh;overflow:auto;background:#fff}.proof-p img{width:100%}
 
+/* measured comparison */
+.bench{background:#fff;color:var(--ink);padding:clamp(4rem,8vw,8rem) var(--margin);display:grid;gap:clamp(2rem,4vw,3.5rem)}
+.tally{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--gutter)}.tally p{display:flex;align-items:end;gap:1.25rem;font-size:var(--step-lead);line-height:1.25;font-weight:600}.tally b{font-size:clamp(5rem,15vw,16rem);line-height:.74;letter-spacing:-.05em;font-weight:600}.tally p:first-child b{color:var(--blue)}
+.tally p,.be-n p{margin:0}.be-n .link{text-decoration:underline;text-underline-offset:.15em}
+.bench table{width:100%;border-collapse:separate;border-spacing:4px;text-align:left}
+.bench thead th{font-weight:600;padding:0 1.25rem .5rem;vertical-align:bottom}
+.bench tbody th,.bench tbody td{padding:1.05rem 1.25rem;font-weight:600;background:#f3f3f3}.bench tbody th{width:38%;font-weight:500}
+.bench td.ok{background:var(--ink);color:#fff}.bench td.no{background:var(--red);color:var(--ink)}
+.be-n{display:grid;grid-template-columns:5fr 7fr;gap:var(--gutter);font-size:var(--step-lead);line-height:1.35}
+
 /* comparison */
 .versus{background:var(--red);padding:clamp(4rem,8vw,8rem) var(--margin);display:grid;gap:clamp(2rem,4vw,3.5rem)}
 .vs-t{display:grid;grid-template-columns:7fr 5fr;gap:var(--gutter);align-items:end}.vs-t p,.vs-n{font-size:var(--step-lead);line-height:1.35}
@@ -188,6 +198,7 @@ details p{padding:0 1.5rem 1.6rem}
 [data-reveal]{transition-delay:calc(var(--i,0)*80ms)}
 
 @media(max-width:900px){
+ .tally p{flex-direction:column;align-items:start}.be-n{grid-template-columns:1fr}
  .gate-t,.gate-a,.proof,.vs-t{grid-template-columns:1fr}.gate-c{grid-template-columns:1fr 1fr}.gsw{justify-self:start}.gate-a{align-content:start;min-height:15rem}.proof{min-height:0}.proof-p{height:80svh}
  .hero-side{flex-direction:column;align-items:start;gap:1.25rem}
  .sky-in{grid-template-columns:1fr;padding-bottom:6rem}.log{justify-items:stretch}.log li{width:100%}
@@ -198,6 +209,7 @@ details p{padding:0 1.5rem 1.6rem}
  .d{order:-2;min-height:14rem}.e{order:-1;min-height:11rem}
 }
 @media(max-width:640px){
+ .tally{grid-template-columns:1fr;gap:2rem}.tally p{flex-direction:row;align-items:end}.tally b{font-size:7rem;min-width:4.4rem}.bench thead{position:absolute;clip-path:inset(50%)}.bench tr{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:1.25rem}.bench tbody th,.bench tbody .want{grid-column:1/-1;width:auto}.bench tbody th{padding:.9rem .8rem .2rem}.bench tbody .want{padding-top:0;margin-top:-4px}.want::before{content:'Right answer: '}.bench tbody td{padding:.8rem}.bench tbody td[data-n]{display:grid;grid-template-rows:1fr auto;gap:.4rem;font-size:var(--step-small)}.bench td[data-n]::before{content:attr(data-n);font-weight:500}
  .gate-c{grid-template-columns:1fr}.gdays{flex-wrap:wrap}.gsw{width:100%;justify-content:space-between}.gdays button{padding:0 1rem}.gate-a .ans{font-size:14.6vw}.gate-a{min-height:14rem}.ghours{order:1;height:11rem}.gate-c{order:2;padding-bottom:3rem}.ghours span{font-size:var(--step-small)}.ghours button:nth-child(6n+4) span{display:none}.versus thead{position:absolute;clip-path:inset(50%)}.versus tr,.versus tbody th,.versus tbody td{display:block;width:100%}.versus tbody tr{margin-bottom:1.25rem}.versus tbody th{font-size:var(--step-lead);padding:1.1rem 1.25rem}.versus tbody td{padding:.8rem 1.25rem}.versus tbody td::before{content:attr(data-n);display:block;font-weight:600}
  .track{left:var(--margin);right:var(--margin);top:34px}
  .hide-s{display:none}.hero h1{font-size:18.6vw}

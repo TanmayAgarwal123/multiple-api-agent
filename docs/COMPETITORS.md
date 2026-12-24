@@ -1,8 +1,26 @@
 # How this compares
 
-Checked on 23 December 2026 from public pages: 50 products, all named below, from funded platforms to small open-source projects. Nobody here bought, installed or phoned the other products. "Not found" means it was not on the pages read, not that the product lacks it. Vendor numbers are vendor claims. Prices change, so follow the links.
+Checked on 23 and 24 December 2026: 50 products, all named below, from funded platforms to small open-source projects. Three open-source ones were installed and run (next section). The rest comes from public pages: nobody here bought or phoned those products. "Not found" means it was not on the pages read, not that the product lacks it. Vendor numbers are vendor claims. Prices change, so follow the links.
 
-## The short answer
+## Tested: who dials and who refuses
+
+We put the same 11 made-up leads through the real dialing code of four products, with a fake phone line. The method,
+versions and every answer are in [benchmarks/rivals](../benchmarks/rivals/README.md).
+
+| Product | Right answers |
+|---|---|
+| Ava | 9 of 11 |
+| Dograh, one campaign per state with its hours typed in | 5 of 11 |
+| Dograh, as installed | 3 of 11 |
+| Vocode (a library, checks left to you) | 3 of 11 |
+| Bolna sample server (checks left to you) | 3 of 11 |
+
+Ava's two mistakes were refusing calls she could have made: 7:30 pm in New York, and a person on the national registry
+who had given written consent. We wrote this test and it covers only the decision to dial, so it is not a ranking of
+the products. Retell, Vapi, Bland and Clerk AI could not be tested without accounts.
+
+## From their documentation
+
 
 This project does not beat funded platforms on breadth, scale, certifications or proven call volume. It aims at one narrow thing they leave to the customer: **refusing to place a call it cannot justify, and keeping the evidence for each call it does place.**
 
@@ -12,7 +30,7 @@ This project does not beat funded platforms on breadth, scale, certifications or
 | Legal calling hours | Retell does not enforce them, and infers the time zone from the area code | Per-state hours, checked in every time zone the state uses, before every dial |
 | Unknown results | Retell lets an unknown screening result pass | Unknown means no call |
 | Retries and callbacks | Retell re-checks its internal opt-out list on each attempt, not the registry snapshots | The whole gate runs again on each attempt |
-| Open-source option | Dograh's [campaign docs](https://docs.dograh.com/core-concepts/campaigns.md) and file names show no consent or do-not-call handling (not a full code review) | Built in and on by default |
+| Open-source option | Dograh's [campaign docs](https://docs.dograh.com/core-concepts/campaigns.md) show no consent or do-not-call check, and none ran before dialing in our test. On VICIdial it can pass opt-outs on | Built in and on by default |
 
 Other vendors, including Clerk AI, Convoso and Drips, say they handle calling compliance. Their public pages do not explain the mechanism in enough detail to compare, so this table makes no claim about them.
 

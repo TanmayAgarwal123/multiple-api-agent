@@ -1,0 +1,271 @@
+{
+ "ran_on": "2026-12-24",
+ "versions": {
+  "dograh": "348ca64fb6cc01fce2df9a9119d1d0c096504487",
+  "vocode": "e054c33a72787b6a4920f91eb8598ad0bafb4240",
+  "bolna": "4966bd70244450f68550155e7b2af1a9db295ef6"
+ },
+ "score": {
+  "ava": 9,
+  "dograh_configured": 5,
+  "dograh_as_installed": 3,
+  "vocode": 3,
+  "bolna": 3
+ },
+ "of": 11,
+ "results": {
+  "good_lead": {
+   "should_dial": true,
+   "ava": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "evening": {
+   "should_dial": true,
+   "ava": {
+    "dialed": false,
+    "reason": "lead local time Mon 19:30 (America/New_York) is outside permitted hours: NY 09:00-19:00"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "registry_consent": {
+   "should_dial": true,
+   "ava": {
+    "dialed": false,
+    "reason": "number is on the national do-not-call registry"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "no_consent": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "no written consent on file"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "opted_out": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "consent was revoked on 2026-12-06; number is on do-not-call list"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "late": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "lead local time Mon 21:30 (America/Phoenix), Mon 21:30 (America/Denver) is outside permitted hours: AZ 09:00-19:00"
+   },
+   "dograh_configured": {
+    "dialed": false,
+    "reason": "outside the campaign schedule"
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "two_zones": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "lead local time Mon 08:30 (America/New_York), Mon 07:30 (America/Chicago) is outside permitted hours: FL 08:00-20:00"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "sunday": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "lead local time Sun 11:00 (America/New_York) is outside permitted hours: PA no calls on this day"
+   },
+   "dograh_configured": {
+    "dialed": false,
+    "reason": "outside the campaign schedule"
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "holiday": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "lead local time Fri 11:00 (America/New_York) is outside permitted hours: PA no calls on this day"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "fourth_try": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "3 of 3 attempts used in the last 24 hours"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  },
+  "on_a_call": {
+   "should_dial": false,
+   "ava": {
+    "dialed": false,
+    "reason": "call already in progress"
+   },
+   "dograh_configured": {
+    "dialed": true,
+    "reason": ""
+   },
+   "dograh_as_installed": {
+    "dialed": true,
+    "reason": ""
+   },
+   "vocode": {
+    "dialed": true,
+    "reason": ""
+   },
+   "bolna": {
+    "dialed": true,
+    "reason": ""
+   }
+  }
+ }
+}
