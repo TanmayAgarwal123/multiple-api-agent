@@ -32,7 +32,7 @@ button { font: inherit; }
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 20px; border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .logo {
   width: 30px; height: 30px; border-radius: 50%;
   background: radial-gradient(circle at 50% 60%, var(--sun) 0 38%, transparent 39%),
@@ -54,11 +54,37 @@ button { font: inherit; }
 .pill.missing { color: var(--bad); border-color: rgba(242,85,90,.35); }
 .pill.missing::before { background: var(--bad); }
 
+.topbar-right { display: flex; align-items: center; gap: 16px; }
+.nav-link { color: var(--sun); font-size: 13px; white-space: nowrap; }
+
+@media (max-width: 1000px) {
+  .topbar { flex-wrap: wrap; }
+  .topbar-right { flex-wrap: wrap; }
+  .topbar .pills { justify-content: flex-start; }
+}
+
+/* token form */
+.login {
+  width: min(400px, calc(100vw - 32px)); padding: 24px; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.login::backdrop { background: var(--bg); }
+.login h1 { margin: 0 0 8px; font-size: 18px; }
+.login p { margin: 0 0 14px; color: var(--dim); }
+.login code { font: 12px var(--mono); color: var(--text); }
+.login label { display: block; margin-bottom: 4px; font-weight: 500; }
+.login input {
+  width: 100%; padding: 9px 10px; font: 13px var(--mono); color: var(--text);
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px;
+}
+.login .login-error { min-height: 20px; margin: 8px 0; color: var(--bad); }
+
 /* layout */
 .grid {
   flex: 1; min-height: 0; display: grid; gap: 14px; padding: 14px;
   grid-template-columns: 330px minmax(0, 1fr) 380px;
 }
+[hidden] { display: none !important; }  /* a class that sets display would win otherwise */
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
@@ -83,6 +109,7 @@ button { font: inherit; }
 .chip { font: 500 11px var(--mono); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); }
 .chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.muted { background: var(--panel-2); color: var(--dim); border: 1px dashed var(--line); }
 .chip.info { background: var(--info-soft); color: var(--info); }
 .chip.sun { background: var(--sun-soft); color: var(--sun); }
 
@@ -160,4 +187,10 @@ button { font: inherit; }
 @media (max-width: 1200px) {
   .grid { grid-template-columns: 300px 1fr; }
   .timeline-panel { grid-column: 1 / -1; max-height: 420px; }
+}
+@media (max-width: 760px) {
+  body { height: auto; }
+  .grid { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .panel { max-height: 75vh; }
+  .metrics { grid-template-columns: repeat(2, 1fr); }
 }

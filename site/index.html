@@ -25,7 +25,7 @@
 <header class="hero">
   <nav class="nav" aria-label="Main">
     <a href="#top" class="mark">Ava</a>
-    <div><a class="link hide-s" href="#how">How it works</a><a class="link hide-s" href="#break">Break her</a><a class="link" href="https://github.com/TanmayAgarwal123/multiple-api-agent">Code</a></div>
+    <div><a class="link hide-s" href="#how">How it works</a><a class="link hide-s" href="#gate">The rules</a><a class="link hide-s" href="#break">Break her</a><a class="link" href="https://github.com/TanmayAgarwal123/multiple-api-agent">Code</a></div>
   </nav>
   <h1 class="lines" id="top">
     <span class="line"><span data-line style="--i:0">Ava makes</span></span>
@@ -110,6 +110,21 @@
   </div>
 </section>
 
+<section class="gate" id="gate" aria-labelledby="gh" data-ok="false">
+  <div class="gate-t">
+    <h2 id="gh" data-reveal>Would she call you?</h2>
+    <p data-reveal>Before every dial, code checks nine things. Pick a place and a time to try four of them.</p>
+  </div>
+  <div class="gate-a" aria-live="polite"><p class="ans" id="gAns">She won’t dial</p><p id="gWhy"></p></div>
+  <div class="gate-c">
+    <label class="gsel"><span>They live in</span><select id="gState"></select></label>
+    <div class="gdays" id="gDays" role="group" aria-label="Day"><button type="button" data-d="weekday">Weekday</button><button type="button" data-d="sunday">Sunday</button><button type="button" data-d="christmas">Christmas Day</button></div>
+    <div class="gsw"><span id="gcl">Written consent</span><button type="button" class="sw" role="switch" id="gConsent" aria-labelledby="gcl"></button></div>
+    <div class="gsw"><span id="gtl">Tried 3 times today</span><button type="button" class="sw" role="switch" id="gTried" aria-labelledby="gtl"></button></div>
+  </div>
+  <div class="ghours" id="gHours" role="group" aria-label="Hour of the day where they live"></div>
+</section>
+
 <section class="how" id="how" aria-labelledby="howh">
   <div class="how-l">
     <h2 id="howh"><span id="howA">First she checks</span><br><span id="howB">she’s allowed</span></h2>
@@ -128,13 +143,37 @@
   <div id="bands"></div>
 </section>
 
+<section class="proof" id="proof" aria-labelledby="prh">
+  <div class="proof-t">
+    <h2 id="prh" data-reveal>She has to prove it</h2>
+    <p data-reveal>Every call gets one evidence file: the consent, each check and where the rule comes from, what she disclosed, and every word said. The log behind it is chained, so an edited entry shows.</p>
+    <p data-reveal>Then the AI is swapped for one that misbehaves. It ignores opt-outs, books twice and claims transfers that never happened. After 500 random runs, nine rules still have to hold.</p>
+    <div class="acts" data-reveal><a class="button white" href="https://github.com/TanmayAgarwal123/multiple-api-agent#check-it-yourself">Run the test yourself</a></div>
+  </div>
+  <div class="proof-p" tabindex="0" role="region" aria-label="Evidence file, scrollable"><img src="assets/evidence.jpg" width="1340" height="3540" loading="lazy" alt="The evidence file for one scripted call to a made-up lead, listing the outcome, the consent relied on, nine gate checks with their legal sources, and the disclosure"></div>
+</section>
+
+<section class="versus" aria-labelledby="vsh">
+  <div class="vs-t"><h2 id="vsh" data-reveal>What others leave to you</h2><p data-reveal>From each product’s own documentation, checked on 24 December 2026.</p></div>
+  <div class="vs-w"><table>
+    <thead><tr><td></td><th scope="col">Ava</th><th scope="col">Retell AI</th><th scope="col">Vapi</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Written consent</th><td data-n="Ava">Needs a stored record before every dial</td><td data-n="Retell AI">Not verified</td><td data-n="Vapi">Yours to check</td></tr>
+      <tr><th scope="row">Legal calling hours</th><td data-n="Ava">Set per state, for every time zone in it</td><td data-n="Retell AI">Not enforced; uses the hours you set</td><td data-n="Vapi">Yours to choose</td></tr>
+      <tr><th scope="row">Something is unknown</th><td data-n="Ava">No call</td><td data-n="Retell AI">The number passes</td><td data-n="Vapi">Your pre-dial webhook can decide</td></tr>
+      <tr><th scope="row">Scale, support, live customers</th><td data-n="Ava">None yet</td><td data-n="Retell AI">Yes</td><td data-n="Vapi">Yes</td></tr>
+    </tbody>
+  </table></div>
+  <p class="vs-n">Bigger platforms win on almost everything else. <a class="link" href="https://github.com/TanmayAgarwal123/multiple-api-agent/blob/main/docs/COMPETITORS.md">Read the comparison of 50 products</a>, with sources.</p>
+</section>
+
 <section class="dash" aria-labelledby="dashh">
   <div class="dash-t">
     <h2 id="dashh" data-reveal>Every step on screen</h2>
     <p data-reveal>The operations dashboard streams the transcript, each API call with its timing, and what got delivered. This is a scripted dry run: live map and solar services, stand-in CRM, email and Slack.</p>
   </div>
   <div class="dash-pics">
-    <img data-reveal src="assets/dashboard.jpg" width="2160" height="1290" loading="lazy" alt="The dashboard after a dry run: lead list, transcript, a score of 100 and a timeline of API calls">
+    <img data-reveal src="assets/dashboard.jpg" width="2160" height="1350" loading="lazy" alt="The dashboard after a dry run: lead list, transcript, a score of 100 and a timeline of API calls">
   </div>
 </section>
 
@@ -165,6 +204,7 @@
     <details name="q"><summary>Which parts here are live?</summary><p>The address search, the solar estimate and the photo of any address you type come from live public services while you’re on the call. Photos of the three suggested cities are saved with the page. The calendar, the CRM record and the booking are samples, and nothing is sent to anyone.</p></details>
     <details name="q"><summary>What happens to my address and voice?</summary><p>The place you name goes to OpenStreetMap, and its coordinates go to USGS and NREL. The recording is made in your browser and stays there. If you turn the microphone on, some browsers send speech to their maker to turn it into text.</p></details>
     <details name="q"><summary>How is the saving worked out?</summary><p>NREL says how much power one kilowatt of panels makes in a year at that spot. Ava sizes a system to cover your bill at 30 cents a kilowatt-hour, up to 15 kilowatts. It’s an estimate, not a quote.</p></details>
+    <details name="q"><summary>Has it called real people?</summary><p>Not yet. The phone calls, voicemail handling and transfers are tested against a stand-in phone network, so there are no real-world results to show. The calling rules are safeguards, not legal advice.</p></details>
     <details name="q"><summary>Why record in two channels?</summary><p>With the lead on the left and the agent on the right, you can study each side alone: who talked more, who interrupted, what was missed.</p></details>
     <details name="q"><summary>Is SunPeak Solar real?</summary><p>No. The company and its leads are made up for this project. The code is real, tested and open.</p></details>
   </div>
@@ -191,5 +231,7 @@
 <script src="assets/lines.js"></script>
 <script src="assets/sample.js"></script>
 <script src="ava.js"></script>
+<script src="assets/rules.js"></script>
+<script src="gate.js"></script>
 </body>
 </html>

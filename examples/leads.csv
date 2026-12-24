@@ -1,0 +1,7 @@
+name,phone,email,address,state,consent_text,consent_captured_at,consent_source_url,ai_voice_disclosed,not_condition_of_purchase
+Dana Reyes,602-555-0161,dana@example.com,"100 W Washington St, Phoenix, AZ",AZ,"EXAMPLE DATA: I agree that SunPeak Solar may call me with automated technology and an artificial voice. Consent is not a condition of purchase.",2026-12-01T10:15:00-07:00,https://sunpeak.example/quote,yes,yes
+Omar Haddad,(512) 555-0162,omar@example.com,"200 Congress Ave, Austin, TX",TX,"EXAMPLE DATA: I agree that SunPeak Solar may call me with automated technology and an artificial voice. Consent is not a condition of purchase.",2026-12-02T18:40:00-06:00,https://sunpeak.example/quote,yes,yes
+Priya Nair,+1 303 555 0163,priya@example.com,"1437 Bannock St, Denver, CO",CO,"EXAMPLE DATA: I agree that SunPeak Solar may call me with automated technology and an artificial voice. Consent is not a condition of purchase.",2026-12-03T09:05:00-07:00,https://sunpeak.example/quote,yes,yes
+Row With Bad Phone,555-0164,bad@example.com,"1 Main St, Phoenix, AZ",AZ,"EXAMPLE DATA: I agree.",2026-12-03T09:05:00-07:00,https://sunpeak.example/quote,yes,yes
+Dana Reyes Again,6025550161,dana@example.com,"100 W Washington St, Phoenix, AZ",AZ,"EXAMPLE DATA: I agree.",2026-12-03T09:05:00-07:00,https://sunpeak.example/quote,yes,yes
+No Consent Given,702-555-0165,none@example.com,"495 S Main St, Las Vegas, NV",NV,,,,,

@@ -1,42 +1,60 @@
-# SunPeak Voice Agent: outbound lead qualification over the phone
+# SunPeak Voice Agent: a phone agent that has to justify every call
 
 **[Take a call from Ava in your browser](https://tanmayagarwal123.github.io/multiple-api-agent/)**. No keys or sign-up. The showcase in `site/` is a static browser edition: a scripted conversation with pre-recorded voice lines, a live address search, live aerial photo and live NREL solar estimate, and a stereo recording you can download. The full agent below holds open conversations with Claude, Deepgram and Cartesia.
 
-**Ava** is a voice AI agent that calls a solar lead, qualifies them, and uses **several real APIs
-during the call**. She checks the address, quotes real solar savings, and books a site survey.
-She can also transfer to a human. When the call ends, the **recording, transcript, summary and
-lead score** go out automatically by **email, Slack and the CRM**.
+**Ava** is a voice AI agent that calls a solar lead, qualifies them and books a site survey, using **several real
+APIs during the call**. Afterwards the **recording, transcript, summary and lead score** go out by **email, Slack and
+the CRM**. It runs on a self-hosted [Pipecat](https://github.com/pipecat-ai/pipecat) pipeline, not a managed voice platform.
 
-Built from scratch on a self-hosted real-time voice pipeline (no managed voice platform).
+What sets it apart is what happens before the phone rings. Every dial needs a stored written-consent record, a clean
+do-not-call check, a permitted local time for that state and fewer than 3 attempts in 24 hours. If something is
+unknown, there is no call. During the call, code and not the model enforces opt-outs, the recording notice, the booking
+rules and the transfer result.
 
-```
-                ┌──────── Dashboard (browser) ◄── WebSocket event stream ────────┐
-                │                                                                 │
- POST /api/calls ─► Compliance gate ─► CRM lookup ─► Twilio dial / WebRTC        │
-                   (consent, DNC,                        │                        │
-                    format, local hours)                 ▼                        │
-                        Pipecat pipeline (one per call)                           │
-   audio in ─► Silero VAD ─► Deepgram STT ─► Claude Haiku ─► Cartesia TTS ─► audio out
-                                                 │ tool calls          │ stereo recorder
-                                                 ▼                     ▼
-             OpenStreetMap geocode · NREL PVWatts · Cal.com · Twilio transfer · DNC list
-                                                 │ on hang-up
-                                                 ▼
-             Post-call: Claude Sonnet summary + score ─► HubSpot ─► Email (WAV attached) ─► Slack
+> Of the products whose public docs we reviewed in December 2026, this is the only one we found that requires stored
+> written-consent evidence, state-specific hours and an attempt cap before every dial by default, and fails closed on
+> unknowns. These are configurable safeguards, not legal advice, and they have not been exercised on live calls.
+
+## Check it yourself
+
+No keys, no accounts. The second command also needs no network.
+
+```bash
+uv run pytest -q
 ```
 
-## What it shows
+```bash
+uv run python -m leadagent.evals
+```
 
-| | |
+The second one runs the real call path against a model that misbehaves: it ignores opt-outs, books without qualifying,
+claims transfers that never happened and sends malformed arguments. Meanwhile the simulated lead interrupts and hangs
+up, services fail or lose their replies, and the server crashes and restarts. After each named scenario and each of 500
+seeded random runs, nine rules must hold:
+
+| | Rule |
 |---|---|
-| **Real-time voice** | Pipecat pipeline with barge-in (you can interrupt), voice-to-voice latency measured each turn, 8 kHz phone and 16 kHz browser audio |
-| **Tool use mid-call** | 7 tools. Each one is timed, streamed to the dashboard, and wrapped so a failing API never kills the call |
-| **Compliance** | Pre-dial gate: consent, do-not-call, E.164 number format, 8am–9pm in the lead's timezone. Opt-outs are written to the DNC list live |
-| **Recording delivery** | Stereo WAV (lead left, agent right), emailed as an attachment, linked in Slack, noted in HubSpot |
-| **Reliability** | Post-call steps are idempotent with per-step status; *Retry failed* re-runs only what broke |
-| **Runs without keys** | Every integration has a mock. *Dry run* plays a scripted call through the real tools. 40 tests, no network needed |
+| I1 | No dial without an allowed gate decision on record, and an independently written check of the hours, consent and registry must agree |
+| I2 | No dial to a number after an opt-out, unless new consent is recorded and an operator lifts the block |
+| I3 | At most 3 dials per number in any 24 hours |
+| I4 | No booking without every precondition, and no more than one per call unless sales is told to check. A second one can remain when a cancellation fails or a reply is lost |
+| I5 | On phone calls, "transferred" only if a person accepted the call. Browser and dry-run transfers are labelled simulated |
+| I6 | Audio is recorded only after the full disclosure was heard, and none is kept after a refusal |
+| I7 | At most one email per call |
+| I8 | Every call reaches a final state |
+| I9 | The audit log's hash chain verifies |
+
+A failure prints its seed, every event and the command that replays it. For each rule a test switches off the guard
+behind it and checks that the harness fails and names that rule.
+
+The harness has earned its keep. It found an email that could be sent twice after a lost reply, and a campaign slot
+that stayed taken forever when a machine answered during a transfer. Both are fixed. It does **not** measure
+conversation quality: the scripted model says fixed lines. `--live` lets real Claude models play agent and lead in
+text; it needs `ANTHROPIC_API_KEY`, costs money and has not been run yet.
 
 ## Quick start
+
+You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync && cp .env.example .env
@@ -46,38 +64,108 @@ uv sync && cp .env.example .env
 uv run python -m leadagent.server
 ```
 
-Open http://localhost:8000 and click **Dry run** on a lead. For real voice and real phone calls,
-see **[docs/SETUP.md](docs/SETUP.md)**. For the demo video, see **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)**.
+Open http://localhost:8000 and sign in with the access token. The server creates it on the first start:
 
 ```bash
-uv run pytest -q
+cat data/api_token
 ```
+
+Click **Dry run** on *Maria Lopez*. To talk to Ava in the browser, or have her call **your own phone**, follow
+**[docs/SETUP.md](docs/SETUP.md)**. For the demo video, see **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)**.
+
+`.env.example` sets `DNC_REGISTRY_POLICY=optional`, a **demo setting** for calling yourself without a national registry
+file. Remove it before you call anyone else.
+
+## How a call flows
+
+```
+ Dashboard · signed lead webhook · CSV import · campaign queue (retries, callbacks)
+                                   │
+                                   ▼
+        CallService.start: the only code that dials (a test enforces it)
+                                   │
+   CRM status ─► Compliance gate: consent · do-not-call · registry · state hours · 3 per 24 h
+                                   │ allowed                          │ blocked: stored, never dialed
+                                   ▼                                  ▼
+                        Twilio / browser WebRTC              audit log (hash-chained)
+                                   │
+                                   ▼
+ audio in ─► Silero VAD ─► Deepgram STT ─► Claude Haiku ─► Cartesia TTS ─► audio out
+                 │                              │ tool calls              │ stereo recorder,
+                 │                              ▼                         │ after the disclosure
+   opt-out detector and "9" key      geocode · NREL PVWatts · Cal.com     ▼
+   (no model involved)               · transfer · do-not-call        one evidence file per call
+                                   │ on hang-up
+                                   ▼
+ Claude Sonnet summary + rule-based score ─► HubSpot ─► Email (WAV attached) ─► Slack
+```
+
+## Features
+
+| | |
+|---|---|
+| **Pre-dial gate** | Nine checks before every attempt, retries and callbacks included. Hours per state, in every timezone the state uses. Sources and limits: [docs/COMPLIANCE.md](docs/COMPLIANCE.md) |
+| **Opt-out** | Phrases, the 9 key and the model's own tools all end the call and block the number. The transcript is scanned again afterwards |
+| **Evidence** | Tamper-evident audit log, and one downloadable file per call with the consent, the checks and the disclosure |
+| **Fixed opening** | States that Ava is an AI, that the call is recorded and how to opt out. Recording starts only after the lead has heard all of it |
+| **Real-time voice** | Barge-in, 8 kHz phone and 16 kHz browser audio, response time shown for each turn |
+| **9 tools in the call** | Timed, shown live and contained, so a failing API never ends the call |
+| **Warm transfer** | The advisor hears who is waiting and must press 1; otherwise the lead gets a callback |
+| **Campaigns** | Retries over several days at different hours, callbacks, voicemail handling, a pause when the provider keeps failing |
+| **Recovery** | Calls cut off by a crash are finished on restart. When it is unknown whether a message went out, a person decides |
+| **Runs without keys** | Every integration has a mock |
+
+## Compared with other products
+
+Checked on **23 December 2026** from public docs. Nobody here bought or phoned these products. The full review of 50
+products is in **[docs/COMPETITORS.md](docs/COMPETITORS.md)**.
+
+| | What their docs say | Here |
+|---|---|---|
+| [Retell AI](https://docs.retellai.com/dialer/compliance-checks.md) | Does not verify consent or enforce legal hours, infers the timezone from the area code, and lets unknown screening results pass | Stored consent and state hours are required. Unknown means no call |
+| [Vapi](https://docs.vapi.ai/outbound-campaigns/scheduling-and-lifecycle.md) | Leaves consent and calling hours to the customer. A pre-dial webhook lets the customer build a gate | The gate is built in, and there is no other way to dial |
+| [Dograh](https://docs.dograh.com/core-concepts/campaigns.md) (open source) | The campaign docs show no consent or do-not-call handling. We did not review all of its code | Built in and on by default |
+
+Clerk AI, Convoso and Drips also say they handle calling compliance, but their public pages do not explain how in enough
+detail to compare.
+
+### Where rivals are better
+
+- **Breadth.** [Retell](https://www.retellai.com/pricing), [Vapi](https://vapi.ai/pricing),
+  [Bland](https://docs.bland.ai/platform/billing) and [LiveKit](https://livekit.com/pricing.md) offer more models,
+  carriers, tooling and support than one person can build.
+- **Proven phone handling.** LiveKit, Vapi and [Dograh](https://github.com/dograh-hq/dograh) handle voicemail and call
+  screening. The voicemail handling here has never met a real machine.
+- **More channels.** [Clerk AI](https://clerk.ai/) and [Verse.ai](https://verse.ai/) also follow up by message. This only calls.
+- **Certifications, uptime promises, scale.** None here: one process and one SQLite file.
+- **Results.** They have customers. This has no live conversion, latency or cost figures, so it claims none.
+
+## Not tested live
+
+- **Phone calls.** No real call has been placed. Dialing, voicemail detection, the 9 key, transfer and voicemail
+  messages are tested only against a fake phone network.
+- **Speech.** The Pipecat pipeline is built and tested without real audio services, so how well Ava listens, speaks and
+  handles interruptions is unknown.
+- **Claude.** No request to a real model has been made from this version: not in the call, for the summary or by `--live`.
+- **Delivery.** Resend, Slack, HubSpot and Cal.com are tested against fake HTTP replies.
+- **The harness has limits.** It replaces the audio pipeline and skips the Twilio signature check; both have their own
+  tests. If the model writes down an answer the lead never gave, no rule here can notice.
+- **The law.** Some state rules rest on secondary sources, marked in [docs/COMPLIANCE.md](docs/COMPLIANCE.md). Ask a
+  lawyer before calling real leads.
 
 ## Code map
 
 ```
 src/leadagent/
-  server.py          FastAPI: REST, Twilio media-stream websocket, WebRTC offer, event websocket
-  compliance.py      pre-dial gate (pure function, fully tested)
-  agent/bot.py       Pipecat pipeline: STT -> LLM(tools) -> TTS, recording, transcript + latency events
-  agent/tools.py     the 7 tools + run_tool (timing, events, error containment)
-  agent/prompt.py    Ava's system prompt (disclosure, flow, guardrails)
-  integrations/      live + mock adapters: geo, solar, calendar, crm, notify, telephony
-  postcall.py        summary -> CRM -> email -> Slack, idempotent per step
-  summarize.py       Claude structured output (forced tool call) with a rules fallback
-  simulate.py        scripted dry run through the real tools
-  static/            dashboard (plain HTML/CSS/JS, no build step)
+  calls.py            CallService: starts, ends and recovers every call
+  compliance.py       the gate; state_rules.py has the hours per state
+  consent.py  suppression.py  registry.py  optout.py  audit.py  evidence.py
+  campaign.py  intake.py      queue with retries and callbacks; webhook and CSV import
+  agent/              bot.py (Pipecat), tools, prompt, disclosure, recording, session
+  integrations/       a live and a mock adapter each: geo, solar, calendar, crm, notify, telephony
+  postcall.py  summarize.py   summary -> CRM -> email -> Slack
+  server.py  security.py  *_api.py  static/     API, access control, dashboard
+  evals/              the harness: world, conversation, policies, scenarios, fuzz, invariants, live
 ```
 
-## Design notes
-
-- **Why self-hosted Pipecat, not a managed platform:** you control latency, turn-taking,
-  recording format and the data path, which is where a voice-agent company's moat is.
-- **Haiku in the call, Sonnet after it:** the in-call model is chosen for time-to-first-token.
-  The post-call model is chosen for judgment, and it uses a forced tool call so the output
-  always matches the schema.
-- **Hang-up after the goodbye:** ending tools return `run_llm=False` and push `EndWorkerFrame`
-  downstream, so the goodbye finishes playing before the line drops.
-- **Next steps at scale:** Redis event bus and a worker pool behind a dialer queue, a
-  transcript-replay eval harness on every prompt change, SMS/RCS follow-up, answering-machine
-  detection with voicemail drop.
+**[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** explains every part and the reasons behind it.

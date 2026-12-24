@@ -43,7 +43,8 @@ class Integrations:
             else OutboxEmail(s.outbox_dir),
             slack=SlackWebhook(s.slack_webhook_url) if not mock and s.slack_webhook_url else OutboxSlack(s.outbox_dir),
             telephony=TwilioTelephony(
-                s.twilio_account_sid, s.twilio_auth_token, s.twilio_from_number, s.public_base_url, s.public_ws_url
+                s.twilio_account_sid, s.twilio_auth_token, s.twilio_from_number, s.public_base_url, s.public_ws_url,
+                wait_for_greeting=s.leaves_voicemail,
             )
             if not mock and s.twilio_account_sid and s.twilio_auth_token and s.twilio_from_number
             else MockTelephony(),

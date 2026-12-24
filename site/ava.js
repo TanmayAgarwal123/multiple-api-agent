@@ -259,7 +259,7 @@ $('ctaForm').onsubmit = (e) => { e.preventDefault(); prefill = $('ctaIn').value.
 /* ---------- how it works ---------- */
 const row = (a, b, bad) => `<div class="row${bad ? ' bad' : ''}"><span>${a}</span><b>${b}</b></div>`;
 const STAGES = [
-  ['Check', 'First she checks', 'she’s allowed', 'Four checks run before any number is dialed. One failure and the call never happens.', `<p class="t">James Carter, Texas</p>${row('Consent on file', 'Yes')}${row('Do-not-call list', 'On it', 1)}${row('Valid number', 'Yes')}${row('Calling hours', '5:48 pm, fine')}<p>Blocked. Ava doesn’t dial.</p>`],
+  ['Check', 'First she checks', 'she’s allowed', 'Nine checks run before any number is dialed. One failure and the call never happens.', `<p class="t">James Carter, Texas</p>${row('Consent on file', 'Yes')}${row('Do-not-call list', 'On it', 1)}${row('Valid number', 'Yes')}${row('Calling hours', '5:48 pm, fine')}<p>Blocked. Ava doesn’t dial.</p>`],
   ['Talk', 'Then she talks', 'like a person', 'She asks one question at a time, and stops the moment you cut in.', `<p class="t">Maria Lopez, Phoenix</p><p class="bub r">Roughly what’s your average monthly electric bill?</p><p class="bub l">Around two hundred dollars, more in the summer.</p><p class="bub r">Let me run the numbers for your roof.</p>`],
   ['Look up', 'She looks it up', 'mid-sentence', 'Claude picks the tool. The code calls the real service and hands back the answer.', `<p class="t">Tools used on one dry run</p>${row('Find the address', '295 ms')}${row('Model the sunlight', '1,017 ms')}${row('System size', '4.6 kW')}${row('Yearly saving', '$2,400')}<p>Timings are from a real run against the live map and solar services.</p>`],
   ['Deliver', 'Then sales gets', 'the whole story', 'Each delivery is tracked alone, so a retry never sends the same email twice.', `<p class="t">After she hangs up</p>${row('Summary and score', '100')}${row('CRM record', 'Updated')}${row('Email with recording', 'Sent')}${row('Slack post', 'Sent')}<p>From the same dry run, using stand-in accounts.</p>`]];
@@ -268,16 +268,16 @@ $('stage').oninput = (e) => setStage(+e.target.value); [...$('names').children].
 
 /* ---------- try to break her ---------- */
 [['The lead never said yes', 'She doesn’t dial. No consent on file means the call is blocked, and the dashboard shows why.', 1],
- ['It’s 9:40 pm where they live', 'She doesn’t dial. Calls only go out from 8 am to 9 pm in the lead’s own time zone.', 0],
+ ['It’s 9:40 pm where they live', 'She doesn’t dial. Every state has its own hours, and none of them go past 9 pm where the lead lives.', 0],
  ['The solar service goes down', 'She says a specialist will follow up with that number, then carries on with the next question.', 1],
- ['They say “stop calling me”', 'She apologises and adds the number to the do-not-call list before hanging up. Later calls are refused.', 0],
+ ['They say “stop calling me”', 'Code hears it, even if the AI misses it. The number is blocked for good and the call ends.', 0],
  ['Slack fails after the call', 'The CRM and email still go out. A retry sends only the Slack post, never a second email.', 0]].forEach(([q, a, on], i) => {
   const d = el('div', `band c${i}${on ? ' on' : ''}`), h = el('h3', '', q), b = el('button', 'sw'), t = el('div', 'then'); h.id = 'b' + i; b.setAttribute('role', 'switch'); b.setAttribute('aria-labelledby', h.id); b.setAttribute('aria-checked', !!on); t.append(el('p', '', a)); t.setAttribute('aria-live', 'polite'); t.inert = !on;
   b.onclick = () => { const o = d.classList.toggle('on'); b.setAttribute('aria-checked', o); t.inert = !o; }; d.append(h, b, t); $('bands').append(d);
 });
 
 /* ---------- entrances and redraws ---------- */
-document.querySelectorAll('.tile,.band,.bhead,details,.ft,.how-l h2,.how-l p,.frag,.cta h2,.cta form,.cta p,.faq h2').forEach((e) => { if (!e.hasAttribute('data-reveal')) e.setAttribute('data-reveal', ''); });
+document.querySelectorAll('.tile,.band,.bhead,.gate-c,.ghours,.vs-w,.vs-n,.proof-p,details,.ft,.how-l h2,.how-l p,.frag,.cta h2,.cta form,.cta p,.faq h2').forEach((e) => { if (!e.hasAttribute('data-reveal')) e.setAttribute('data-reveal', ''); });
 document.querySelectorAll('.tiles,.qs,.foot').forEach((p) => [...p.children].forEach((c, i) => c.style.setProperty('--i', i % 4)));
 const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); setTimeout(() => e.target.removeAttribute('data-reveal'), 1500); } }), { rootMargin: '0px 0px -6% 0px' });
 document.querySelectorAll('[data-reveal]').forEach((e) => io.observe(e));

@@ -8,7 +8,7 @@ Read this to understand every part of the project well enough to explain it, def
 
 **SunPeak Voice Agent** is an outbound lead-qualification voice agent for a made-up residential solar company. When a lead fills out a "get a solar quote" form, a sales team wants someone to call them fast, find out whether they are a real prospect, and book an in-home survey. Our AI agent, **Ava**, does that call:
 
-- She checks that calling is legal before dialing.
+- Before dialing, a gate checks consent, do-not-call lists, calling hours and more. Passing it is not legal advice.
 - She talks naturally, and the lead can interrupt her.
 - During the call she uses real APIs: geocoding the address, estimating solar savings with a government model, checking a calendar, booking a slot, transferring to a human, and adding the lead to the do-not-call list.
 - She records the call.
@@ -38,13 +38,13 @@ The alternative is a **speech-to-speech** model (audio in, audio out, one model)
 - it's what production platforms like Clerk, Retell, Vapi and Bland build on.
 
 ### 2.2 Latency: the number that matters most
-**Voice-to-voice latency** is the time from when the person stops talking to when the agent starts talking. Humans expect about 500–800 ms. Above roughly 1.5 s it feels robotic. Every part of the design chases this number:
+**Voice-to-voice latency** is the time from when the person stops talking to when they hear the agent. Humans expect about 500–800 ms. Above roughly 1.5 s it feels robotic. Every part of the design chases this number:
 - **Streaming everywhere:** STT sends partial words while you speak. The LLM streams tokens. TTS starts speaking the first sentence before the LLM has finished the second.
 - **A fast model for the live call:** Haiku is used during the call. The slower, smarter Sonnet is used *after* the call, where latency doesn't matter.
 - **Prompt caching** (`enable_prompt_caching=True`): the long system prompt is cached by Anthropic, so each turn processes fewer fresh tokens and responds faster.
-- **Short replies:** the prompt caps replies at about 30 words and `max_tokens=300`.
+- **Short replies:** the prompt caps replies at about 30 words.
 - **Filler phrases:** "Let me pull that up" is spoken while a tool runs, so silence never feels dead.
-- **We measure it:** the dashboard shows `voice_to_voice_ms` for every turn.
+- **We measure part of it:** the dashboard shows *Response start* (`response_start_ms`) for every turn. It runs from the detected end of the lead's turn to the start of the reply, so the wait for turn detection and the network are not in it.
 
 ### 2.3 Barge-in (interruptions)
 If the lead talks while Ava is speaking, Ava should stop at once. In Pipecat, when VAD detects the user speaking, it sends an **interruption frame** through the pipeline. TTS stops, queued audio is dropped, and the LLM's half-finished answer is marked `interrupted`. The transcript shows this, and the dashboard marks interrupted bubbles. Pipecat 1.x turns this on by default.
@@ -113,7 +113,8 @@ Pipecat is a Python framework for real-time voice agents. Everything is a **fram
 │   │   → Cartesia TTS → transport.out → stereo recorder → assistant aggregator │               │
 │   │                         │ tool calls                                      │               │
 │   │                         ▼                                                 │               │
-│   │   verify_address · estimate_savings · check_availability · book_appointment│              │
+│   │   verify_address · record_answers · estimate_savings · check_availability  │              │
+│   │   book_appointment · decline_recording                                     │              │
 │   │   transfer_to_human · add_to_dnc · end_call                               │               │
 │   └─────────────────────────┬─────────────────────────────────────────────────┘               │
 │                             ▼ call ends: WAV + transcript + facts saved                       │
@@ -130,20 +131,30 @@ src/leadagent/
   config.py            settings from .env (pydantic-settings)
   db.py                tables: Lead, Call, Event, DncEntry + helpers
   events.py            EventBus: persist + fan out to dashboards
-  compliance.py        pre-dial TCPA-style gate
+  security.py          access token, sign-in cookie, signed links, Twilio signatures
+  calls.py             CallService: starts, ends and recovers every call
+  compliance.py        the pre-dial gate; state_rules.py holds the calling hours per state
+  consent.py, suppression.py, registry.py   consent records, opt-outs, national registry file
+  audit.py, evidence.py                     hash-chained log, one evidence file per call
+  campaign.py, intake.py                    call queue with retries, signed lead webhook, CSV
+  compliance_api.py, campaign_api.py, voice_api.py   their endpoints
+  optout.py            finds "stop calling me" in what the lead said, without the model
   seed.py              5 demo leads, each showing a different scenario
   server.py            FastAPI app: REST, WebSockets, WebRTC, Twilio
   agent/
     session.py         CallSession: per-call state (transcript, facts, disposition)
     prompt.py          Ava's system prompt
-    tools.py           the 7 tools + error containment + Pipecat adapter
+    disclosure.py      the fixed opening and goodbye, and whether they were heard in full
+    recording.py       the WAV file, and the rule for when recording may run
+    tools.py           the tools + error containment + Pipecat adapter
     bot.py             the real-time voice pipeline + recording
   integrations/        base.py (HTTP + retry), geo, solar, calendar, crm, notify, telephony
   summarize.py         Claude structured summary + rule-based fallback
   postcall.py          summary → CRM → email → Slack, retryable per step
   simulate.py          scripted "dry run" conversation using the real tools
-  static/              dashboard (index.html, styles.css, app.js)
-tests/                 40 tests
+  evals/               test harness: a misbehaving model, lead and network (see section 9)
+  static/              dashboard (index.html, app.js) and campaign page (ops.html, ops.js)
+tests/                 run with `uv run pytest`
 ```
 
 ---
@@ -154,22 +165,27 @@ tests/                 40 tests
 The dashboard sends `POST /api/calls {lead_id, mode}`. The mode is `browser` (talk through your mic), `phone` (Twilio dials a real number) or `simulated` (the dry run).
 
 ### Step 2: The compliance gate runs (`compliance.py`)
-Before anything is dialed, four checks run. They **always all run, with no short-circuit**, so the dashboard can show the full checklist:
-1. **Consent:** does the lead have prior express consent on file? (TCPA requires this for automated calls.)
+Before anything is dialed, nine checks run. They **always all run, with no short-circuit**, so the dashboard can show the full checklist:
+1. **Consent:** is there a stored consent record for this number and this seller, with its text, source and date, that has not been revoked?
 2. **DNC:** is the phone number on the internal do-not-call list?
 3. **Phone format:** is it valid **E.164**? The regex `^\+[1-9]\d{7,14}$` means a plus sign, a country code that doesn't start with 0, and 8–15 digits.
-4. **Calling window:** is it between **8:00 and 21:00 in the lead's local time**? (TCPA quiet hours.)
-   - Timezone algorithm: use the lead's explicit timezone if set; otherwise look up their **state** in `STATE_TZ` (the main timezone of each US state). If neither is known, **block**. It fails safe: when unsure, don't call.
-   - Convert the current UTC time to that timezone and check `8 <= hour < 21`.
+4. **Calling window:** is it inside the allowed hours, in **every timezone the lead's state uses**? The outer limit is 8:00 to 21:00 (TCPA). `state_rules.py` narrows it per state. A state without a row there gets a cautious default: 9:00 to 19:00, no Sundays, no federal holidays. If the location is unknown, **block**. It fails safe: when unsure, don't call.
+5. **Location:** is the lead's state known, so the right hours apply?
+6. **National registry:** is the number absent from the registry file you loaded? Without a file this blocks, unless `DNC_REGISTRY_POLICY=optional` (a demo setting for calling your own phone). It then shows as advisory.
+7. **Frequency:** fewer than 3 attempts to this number in the last 24 hours?
+8. **In flight:** is no other call to this number running?
+9. **CRM status:** does the CRM have no status that rules calls out? If the CRM can't be reached, a phone call is blocked.
 
-`allowed = all(checks passed)`. If blocked, the call is saved with status `blocked` and the reason, and it is **never dialed**. That's why "James Carter" (on DNC) and "Kevin Brooks" (no consent) are in the seed data: they show the gate working.
+Browser calls and dry runs place no phone call, so checks 4, 6 and 7 are only advisory for them.
+
+`allowed = all(enforced checks passed)`. The decision, the call row and an audit entry are written in one database transaction, and a unique index allows only one running call per number, so two clicks at the same moment cannot dial twice. If blocked, the call is saved with status `blocked` and the reason, and it is **never dialed**. That's why "James Carter" (on DNC) and "Kevin Brooks" (no consent) are in the seed data: they show the gate working.
 
 ### Step 3: Pre-dial CRM lookup
-Before calling, we ask the CRM whether this lead is already known. A real system does this to avoid calling existing customers, and it shows up as an event.
+The gate needs the lead's CRM status, so this lookup runs just before it and shows up first in the timeline.
 
 ### Step 4: The call connects
 - **Browser mode:** the browser creates a WebRTC "offer" (an SDP description of its audio), sends it to `POST /api/offer`, and gets an "answer". Audio then flows peer-to-peer between your browser and the server.
-- **Phone mode:** we ask Twilio to call the lead. We give Twilio **TwiML** (Twilio's XML) that says "when they answer, `<Connect><Stream>` the audio to our WebSocket `/ws/twilio`", and we pass our `call_id` as a custom parameter so we know which session the audio belongs to. Twilio sends 8 kHz μ-law audio as base64 in JSON messages, and Pipecat's `TwilioFrameSerializer` converts it both ways. Public reachability comes from **ngrok** (a tunnel from a public URL to your laptop).
+- **Phone mode:** we ask Twilio to call the lead. We give Twilio **TwiML** (Twilio's XML) that says "when they answer, `<Connect><Stream>` the audio to our WebSocket `/ws/twilio`", and we pass our `call_id` and a single-use random token as custom parameters. The server accepts the stream only if the token, the call and Twilio's call SID all match. Twilio sends 8 kHz μ-law audio as base64 in JSON messages, and Pipecat's `TwilioFrameSerializer` converts it both ways. Public reachability comes from **ngrok** (a tunnel from a public URL to your laptop).
 - **Dry run:** no audio. A script plays the lead's lines, but the **real tools** run and the **real post-call delivery** happens.
 
 ### Step 5: The voice pipeline runs (`agent/bot.py`)
@@ -185,35 +201,37 @@ transport.input → STT → user_agg → LLM → TTS → transport.output → re
 - **Recorder (AudioBufferProcessor, 2 channels):** records **stereo**: left = lead, right = Ava. Stereo means you can later analyze each speaker separately (talk ratio, interruptions), which is how call-center recordings are usually kept.
 - **Assistant aggregator:** adds what Ava *actually said* (cut short if interrupted) to the context, so the LLM's memory matches reality.
 
-**Kick-off:** when the client connects, we add a message "The lead just answered. Give your opening line." and queue an `LLMRunFrame`, so Ava speaks first, as an outbound caller should.
+**Kick-off:** when the client connects, Ava speaks a **fixed** opening: who she is, that she is an AI with an artificial voice, that the call is recorded, and how to opt out. The model does not write it. If the lead interrupts, it is said once more. **Recording starts only after the whole text was heard.**
 
 **Sample rates:** 8000 Hz for phone (phone audio is narrowband), 16000 Hz for browser.
 
 **Event hooks** turn pipeline activity into dashboard events:
 - `on_user_turn_stopped` → log the lead's line and start the latency timer
-- `on_assistant_turn_started` → stop the timer and emit `latency` (voice_to_voice_ms)
+- `on_assistant_turn_started` → stop the timer and emit `latency` (response_start_ms)
 - `on_assistant_turn_stopped` → log Ava's line, including whether she was interrupted
-- `on_audio_data` → write the WAV file and emit `recording_saved`
+- `on_audio_data` → append to the WAV file during the call; `recording_saved` follows at the end
 - `on_client_disconnected` → stop recording and cancel the pipeline
 
 ### Step 6: Ava follows the prompt (`agent/prompt.py`)
 The system prompt is built for each call and includes the lead's name, address, **local time**, and notes. Its key design points:
-- **Disclosure first:** she says she's an AI and that the call is recorded. This is legally important, and honest.
+- **Disclosure already done:** the opening is fixed text (see Step 5), so the prompt starts after it.
 - **A clear flow:** opening, then one qualifying question at a time (homeowner, address, bill, roof, timeline), then offer slots, book, and close.
 - **An explicit qualification rule:** homeowner + in service area + bill ≥ $75/mo + roof not heavily shaded.
 - **Voice-specific rules:** short turns, no markdown or lists (TTS would read the symbols), numbers said the way a person says them, and a filler phrase before slow tools.
 - **Guardrails:** never invent prices or give tax or legal advice; honestly say yes if asked "are you a robot?"; never ask for an SSN or payment details; if a tool fails, don't mention technical errors.
-- **Escape routes:** "talk to a person" leads to `transfer_to_human`, and "stop calling me" leads to `add_to_dnc` and a polite exit.
+- **Escape routes:** "talk to a person" leads to `transfer_to_human`, and "stop calling me" ends the call. That one does not rely on the prompt: the server searches every line the lead says for opt-out phrases, listens for the 9 key, and checks the transcript again after the call.
 
 ### Step 7: Tools run (`agent/tools.py`)
 | Tool | What it does |
 |---|---|
 | `verify_address` | Geocodes the address with Nominatim, then checks the state against `SERVICE_STATES`. Saves `in_service_area`. |
-| `estimate_savings` | Gets the site's solar yield from NREL, sizes the system, and returns kW, yearly and 25-year savings, and offset %. |
+| `estimate_savings` | Gets the site's solar yield from NREL, sizes the system, and returns kW, yearly savings and offset %. There is no multi-year figure, because it would need assumptions about future prices. |
 | `check_availability` | Gets up to 4 open slots, turned into speakable text ("Tuesday, December 8 at 2:00 PM") **in the lead's timezone**. |
-| `book_appointment` | Books by `slot_id`, an index into the slots just offered, so the LLM can't make up a time. |
-| `transfer_to_human` | On a phone call, tells Twilio to swap the live call's TwiML to `<Say>…</Say><Dial>advisor</Dial>`. That's a warm transfer. |
-| `add_to_dnc` | Writes the number to the DNC table, so future calls are blocked by the gate. |
+| `book_appointment` | Books by `slot_id`, an index into the slots just offered, so the LLM can't make up a time. Refuses until every qualification answer is known. The intent is saved before the calendar is asked, so if the reply is lost or the server dies, sales is told to check the calendar. |
+| `record_answers` | Stores what the lead said about ownership, roof, shade and timeline. |
+| `transfer_to_human` | On a phone call, tells Twilio to ring an advisor, who hears who is waiting and must press 1. Until then the two are not connected, so an advisor's voicemail can't swallow the lead. |
+| `add_to_dnc` | Puts the number on the do-not-call list and revokes its consent, so the gate blocks future calls. |
+| `decline_recording` | Stops the recording and deletes the audio. |
 | `end_call` | Records the disposition (`qualified`, `not_qualified`, `callback`, `dnc_request`, `transferred`) and hangs up. |
 
 **Three important engineering patterns here:**
@@ -222,18 +240,24 @@ The system prompt is built for each call and includes the lead's name, address, 
 3. **Clean hang-up:** for the ending tools (`end_call`, `transfer_to_human`), we return the result with `run_llm=False`, so Claude doesn't speak again. Then we push an `EndWorkerFrame` **downstream**. Because frames are processed in order, the goodbye sentence already queued for TTS finishes playing *before* the end frame arrives, so Ava never gets cut off mid-goodbye.
 
 ### Step 8: The call ends and its data is saved
-The transcript, the facts the tools collected (address, estimate, appointment), the disposition, and the recording path are written to the `Call` row.
+`CallService.finish` (`calls.py`) runs once per call, however it ended: the agent hung up, the lead hung up, the pipeline crashed, or you pressed **Hang up**. It writes the transcript, the facts the tools collected, the disposition and the recording path to the `Call` row, and ends the phone leg.
+
+Two more fields say what happened: `status` is where the call is in its life, `outcome` is how it ended (`answered`, `busy`, `no_answer`, `voicemail`, `interrupted`, ...). A call nobody answered gets the status `no_answer`: the CRM is updated, but no email or Slack message is sent.
+
+**If the server dies during a call,** the next start finds the unfinished row, rebuilds the transcript from the event log, ends the phone call, and delivers with the outcome `interrupted`. **If a transfer is still ringing** when the conversation ends, delivery waits for the result, at most two minutes. **Hang up** also works while the advisor's phone rings: the lead's line is ended and a callback is noted. If the lead opts out while the advisor's phone rings, the line is ended and the advisor cannot pick up. The number counts as busy until the lead's own phone line has ended, not just until Ava has left.
 
 ### Step 9: The post-call pipeline runs (`postcall.py`)
 Four steps in order: **summary → CRM → email → Slack.**
-- **Summary (`summarize.py`):** sends the transcript, lead and facts to **Claude Sonnet** with a **forced tool call** (`tool_choice = record_call_summary`). The tool's input schema is generated from a Pydantic model (`CallSummary`), so Claude *must* return valid JSON with fixed fields: summary, qualified, score 0–100, homeowner, bill, roof, timeline, objections, sentiment and next_action. We then validate it with Pydantic. This is the most reliable way to get structured data from an LLM.
+- **Summary (`summarize.py`):** sends the transcript, lead and facts to **Claude Sonnet** using **structured output**: the request carries a JSON schema generated from a Pydantic model (`ModelSummary`), so the answer is JSON with fixed fields: summary, qualified, score 0–100, homeowner, bill, roof, timeline, objections, sentiment and next_action. We then validate it with Pydantic. (An earlier version forced a tool call; the current models answer that with an error.)
   - The scoring rubric is in the prompt: 80–100 booked and clearly qualified, 50–79 qualified but not booked, 20–49 weak fit, 0–19 not a fit or a DNC request.
   - **Fallback:** if there's no key, or Claude fails, a **rule-based** summary runs instead. It's deterministic: a base score by disposition (qualified 70, transferred 65, callback 40, not_qualified 15, dnc 0), +20 if booked, +10 if the bill is ≥ $150, capped at 100. Delivery never blocks on the LLM.
 - **CRM:** HubSpot search by email or phone, then update or create the contact, set `hs_lead_status` from the disposition, and attach a note with the summary and recording link.
-- **Email:** an HTML email (summary, facts table, full transcript) via Resend, with the **WAV attached** (base64-encoded). This is the "send the recording" part of the assignment.
+- **Email:** an HTML email (summary, facts table, full transcript) via Resend, with the **WAV attached** (base64-encoded). Links to the recording are signed and expire after 7 days. This is the "send the recording" part of the assignment.
 - **Slack:** a Block Kit card with the score, facts and a "Play recording" link.
 
-**Idempotency, a key design idea:** each step saves its own status (`ok` or `failed`) on the call. Running `process_call` again **skips steps that are already `ok`**. So if Slack fails, "Retry failed" re-runs only Slack, and you never send duplicate emails or duplicate CRM notes. Steps that need the summary check that it exists first.
+**Idempotency, a key design idea:** each step saves its own status (`running`, then `ok`, `failed` or `skipped`) on the call. Running `process_call` again **skips steps that are already `ok`**, and a lock per call stops two runs from overlapping. So if Slack fails, "Retry failed" re-runs only Slack.
+
+The hard case is a crash in the middle of sending: did it arrive or not? The email carries an idempotency key, so Resend drops a repeat, and that step just runs again. The key lives for 24 hours. After that, an email that may have gone out is not sent again until a person has seen the warning and retries once more. HubSpot notes and Slack have no such key. Those steps become `failed` with "delivery unknown", and only a person can repeat them. The price of never sending twice by itself is that someone has to look.
 
 ### Step 10: The dashboard updates live
 Every `emit` / `bus.publish` (1) **saves** an `Event` row to SQLite (an audit trail, so you can replay a call) and (2) pushes it into every connected dashboard's queue, which goes out over `/ws/events`. If a dashboard tab is slow and its queue (1000 items) fills, events for that tab are **dropped rather than blocking the call**: a live call is more important than a UI.
@@ -254,13 +278,13 @@ Every `emit` / `bus.publish` (1) **saves** an `Event` row to SQLite (an audit tr
 The mock uses a simple formula where yield drops with latitude, so the offline numbers are still believable.
 
 ### 6.2 Compliance window
-This is timezone conversion (`zoneinfo`) and an hour-range check, with the state → timezone table as a fallback and fail-safe blocking when unsure. See Step 2.
+This is timezone conversion (`zoneinfo`) and an hour-range check per state, with fail-safe blocking when unsure. See Step 2.
 
 ### 6.3 Mock geocoder matching
 It matches full state names first, then two-letter codes **only as whole words**. This was a real bug: "Columbus" contains "CO" and matched Colorado. The fix uses whole-word matching.
 
 ### 6.4 HTTP retry (`integrations/base.py`)
-Every outside call has a **6 s timeout (3 s to connect)** and **one retry** on network errors or 5xx server errors. It does **not** retry on 4xx, because a bad request won't fix itself. Errors become `IntegrationError(service, message)`, which is safe to show on the dashboard. The User-Agent is generic, `leadagent-demo/0.1`, so no personal info is sent to third parties.
+Every outside call has a **6 s timeout (3 s to connect)** and at most **one retry**. If nothing was sent (the connection failed), it always retries. After a timeout or a 5xx error the server may have acted on the request, so only requests that are safe to repeat are retried: reads, searches, updates, and the email with its key. It does **not** retry on 4xx, because a bad request won't fix itself. Errors become `IntegrationError(service, message)`, which is safe to show on the dashboard. The User-Agent is generic, `leadagent-demo/0.1`, so no personal info is sent to third parties.
 
 ### 6.5 Live/mock adapter selection (`integrations/__init__.py`)
 This is the **adapter pattern** (also called ports and adapters). Every integration has the same interface (for example `geocode()`, `estimate()`, `sync()`, `send()`) and a `.mode` of `"live"` or `"mock"`. `Integrations.from_settings` picks live if the credentials exist, otherwise mock. `FORCE_MOCKS=true` forces mocks everywhere (used in tests). The dashboard pills show each mode, so it's always clear what's real.
@@ -268,15 +292,27 @@ This is the **adapter pattern** (also called ports and adapters). Every integrat
 Why this matters: the app **runs fully with zero keys**, and you can turn on real services **one at a time** just by adding keys to `.env`. No code changes.
 
 ### 6.6 Latency measurement
-`perf_counter()` is taken at "user turn stopped" and again at "assistant turn started". The difference is reported per turn.
+`perf_counter()` is taken at "user turn stopped" and again at "assistant turn started". The difference is reported per turn. "User turn stopped" already includes the wait that decides the lead has finished, so what the caller experiences is longer.
+
+### 6.7 Access control (`security.py`)
+With ngrok running, the server is on the internet, so every route needs credentials unless it is listed as public (the empty dashboard page, `/healthz`, sign-in):
+- **You:** the access token, as `Authorization: Bearer` or through the sign-in form, which sets an HttpOnly cookie for 7 days. Requests from localhost get no exception, because ngrok's requests also come from localhost. Ten wrong tokens in a minute lock sign-in.
+- **The live event stream:** the same, plus a check that the page asking is ours (`Origin`).
+- **Twilio:** its request signature, checked against `PUBLIC_BASE_URL`. This can only be off together with `FORCE_MOCKS=true`.
+- **The call's audio stream:** the single-use token from Step 4.
+- **Recording links in emails:** an HMAC signature over the call id and expiry time.
+- **The lead webhook:** its own HMAC signature.
+
+A test walks every route of the app and fails if a new one answers without credentials.
 
 ---
 
 ## 7. Data model (`db.py`)
-- **Lead:** name, phone (E.164), email, address, state, timezone, consent, source, notes.
-- **Call:** id, lead_id, mode, status (`blocked → dialing → in_progress → processing → completed / failed`), compliance checks (JSON), transcript (JSON), facts (JSON), disposition, summary (JSON), delivery (a JSON status per post-call step), recording_path, twilio_sid, timestamps.
+- **Lead:** name, phone (E.164), email, address, state, timezone, source, notes. Consent is a table of its own; the old `consent` flag alone no longer allows a call.
+- **Call:** id, lead_id, mode, status (`dialing → in_progress → processing → completed / failed / no_answer`, or `blocked`), outcome, compliance checks (JSON), transcript (JSON), facts (JSON), disposition, summary (JSON), delivery (a JSON status per post-call step), recording_path, twilio_sid, timestamps.
 - **Event:** call_id, ts, kind, data. An append-only log of everything.
 - **DncEntry:** phone, reason, timestamp.
+- **Consent records, registry numbers, campaigns with their queue, and the audit log** have their own tables, next to the code that uses them. Each audit entry contains the hash of the one before it, which makes later edits visible.
 
 JSON columns keep things flexible (the transcript and facts change shape) while staying in one SQLite file. In production this would be Postgres with JSONB.
 
@@ -293,12 +329,16 @@ JSON columns keep things flexible (the transcript and facts change shape) while 
 
 ---
 
-## 9. Testing (40 tests, all passing)
+## 9. Testing
+- `test_security.py`: every route without credentials, sign-in, signed links, Twilio signatures, the audio stream.
+- `test_calls.py`: the call lifecycle with a fake phone network: ten simultaneous starts dial once, busy, voicemail, transfer, hang-up.
+- `test_recovery.py`: what a restart does with calls that were interrupted, and that nothing is delivered twice.
 - `test_compliance.py`: each check, timezone fallback, window edges.
 - `test_integrations.py`: each live adapter against **fake HTTP (respx)**: correct URLs, headers, payloads, retry on 5xx, error handling. Also the solar math and TwiML (parsed as XML, not string-matched).
 - `test_tools.py`: every tool's logic and its failure paths.
 - `test_postcall.py`: the summary fallback, the delivery steps, and **retry skipping steps already done**.
 - `test_server.py`: API endpoints, blocked calls, and an **end-to-end dry run**: create a call, run the conversation, and check delivery.
+- `test_evals.py`: the harness below, and proof that it notices each missing guard.
 - `test_pipeline_wiring.py`: that the Pipecat pipeline and tools build correctly with the installed Pipecat version.
 
 The fixtures use `force_mocks` and ignore your `.env` (`_env_file=None`), so tests never touch real services or your keys.
@@ -307,6 +347,21 @@ Run them:
 ```bash
 uv run pytest
 ```
+
+### The harness (`src/leadagent/evals/`)
+```bash
+uv run python -m leadagent.evals
+```
+Unit tests check one case each. The harness asks whether the rules survive everything going wrong together. It runs the real `CallService`, gate, tools, opt-out detector, post-call delivery, campaign runner and audit log, and replaces only what is outside:
+- **`simloop.py`**: an asyncio event loop on simulated time. When everything is waiting, the clock jumps, so a two-minute timeout takes no time and a seed always gives the same events.
+- **`world.py`**: people, the phone network, the other services, faults (refused, lost reply, slow, hanging) and server crashes. It keeps its own record of what really happened, with its own hand-written calling rules.
+- **`policies.py`**: the model's side (a script, or random tool calls with bad arguments) and the lead's side (talks, interrupts, opts out, hangs up).
+- **`invariants.py`**: nine rules, judged from the world's record and not from what the app says about itself.
+- **`scenarios.py`, `fuzz.py`**: the named cases, and the random ones made from a seed.
+
+If a run breaks a rule, it prints the seed, the events and the command to replay it. `test_evals.py` switches off one guard at a time and checks that the harness names the right rule. One test puts back the first version's `end_call`, which stored "do not call" as a label and suppressed nothing, and the harness catches it.
+
+What it does not cover: speech, the Pipecat pipeline, Twilio's signature check, and how good the conversation is. `--live` has real Claude models play both sides in text (it needs a key and costs money; not run yet).
 
 ---
 
@@ -324,6 +379,8 @@ uv run pytest
 6. **Verified in the real browser:** the DNC block shows the compliance checklist, and a full dry run with live geocoding and live NREL got to score 100 with all deliveries done.
 7. **Committed and pushed** to GitHub (commit `512780c`). The push needed the `TanmayAgarwal123` account, because this Mac's default GitHub login is `tanmay-naia`.
 
+The security, lifecycle, consent, opt-out and campaign parts were added after that. They are covered by automated tests only.
+
 **Not yet verified:** a real spoken call (it needs the Anthropic, Deepgram and Cartesia keys) and real Twilio, Resend, Slack, HubSpot and Cal.com delivery. Do one practice call before recording.
 
 ---
@@ -332,23 +389,24 @@ uv run pytest
 - **Own pipeline vs hosted platform:** full control over latency, prompts, tools, recording and data, with no vendor lock-in. The tradeoff is more work.
 - **Cascade vs speech-to-speech:** swappable parts, a transcript, reliable tools.
 - **Two models:** Haiku for real-time speed, Sonnet for post-call accuracy. The right model for each job.
-- **Compliance before dialing, fail-safe:** in this business a single illegal call can cost $500–$1,500 per violation under the TCPA. Unknown timezone means don't call.
+- **Compliance before dialing, fail-safe:** in this business a single illegal call can cost $500–$1,500 per violation under the TCPA. Unknown location means don't call. The gate records what it checked; it does not certify that a call is legal. Rules and sources: [COMPLIANCE.md](COMPLIANCE.md).
+- **One owner for the call lifecycle:** every start, end, crash and late callback goes through `CallService`, so a call is dialed once and finished once.
 - **Tools never crash the call:** graceful degradation. The lead never hears a stack trace.
-- **Idempotent, per-step retries:** no duplicate emails or CRM notes, and partial failures are recoverable.
-- **Structured output by forced tool call + Pydantic:** reliable JSON for the CRM.
+- **Per-step retries:** partial failures are recoverable, and when it is unknown whether a message went out, a person decides.
+- **Structured output + Pydantic:** reliable JSON for the CRM.
+- **Testing the rules, not the model:** a prompt can fail, so the harness assumes it does and checks that the code still holds.
 - **Adapters with live and mock:** runs with zero keys, tests are deterministic, and services turn on one at a time.
 - **Event log:** full audit trail, a live UI, and replay.
 - **Stereo recording:** per-speaker analysis later.
 
 ## 12. What you'd do next for production (good answers to "what would you improve?")
-- Move SQLite to **Postgres** and in-process tasks to a **job queue** (Celery, RQ, Temporal) so post-call work survives restarts.
+- **More than one server process.** Running calls, locks and sign-in limits live in memory, so run exactly one. Scaling out means **Postgres** instead of SQLite and a **job queue** (Celery, RQ, Temporal) instead of in-process tasks.
 - **Horizontal scaling:** voice workers separate from the API, plus a sticky router for WebSockets.
-- **Answering-machine detection** and a voicemail drop. **Retry cadence** for no-answers, inside the calling window.
 - **SMS follow-up** (Clerk also does messaging) and a confirmation text before the survey.
-- **Evaluation harness:** simulated callers (an LLM playing different lead personas) to regression-test the prompt. Track booking rate and latency percentiles (p50/p95).
-- **Store recordings in S3** with signed URLs instead of serving local files, and handle consent and retention policy.
-- A real **national DNC registry** check and per-state rules (some states have stricter hours).
-- Auth on the dashboard, plus multi-tenancy for different clients.
+- **Conversation quality:** run `--live` on every prompt change with more lead personas, and track booking rate and latency percentiles (p50/p95) on real calls.
+- **Store recordings in S3** instead of serving local files, with a retention policy.
+- Automatic downloads of the national registry file, and a legal review of the state rules.
+- User accounts with roles instead of one shared token, plus multi-tenancy for different clients.
 
 ## 13. How to run it (quick reference)
 ```bash
@@ -356,4 +414,4 @@ uv sync
 cp .env.example .env
 uv run python -m leadagent.server
 ```
-Open http://localhost:8000 and click **Dry run** on Maria Lopez. Add keys to `.env` to make it real. See [SETUP.md](SETUP.md) for account setup and [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for what to say in the video.
+Open http://localhost:8000, enter the token from `data/api_token`, and click **Dry run** on Maria Lopez. Add keys to `.env` to make it real. See [SETUP.md](SETUP.md) for account setup and [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for what to say in the video.

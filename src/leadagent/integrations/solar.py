@@ -23,6 +23,8 @@ def size_system(monthly_bill_usd: float, rate: float, kwh_per_kw: float) -> Sola
     """Size a system to offset ~100% of usage (capped), and compute savings."""
     if monthly_bill_usd <= 0:
         raise ValueError("monthly bill must be positive")
+    if rate <= 0:
+        raise ValueError("the electricity rate must be positive")
     usage = monthly_bill_usd * 12 / rate
     system_kw = min(round(usage / kwh_per_kw, 1), MAX_SYSTEM_KW)
     production = system_kw * kwh_per_kw
@@ -58,8 +60,11 @@ class PVWattsSolar:
             raise IntegrationError("nrel_pvwatts", "; ".join(data["errors"]))
         return float(data["outputs"]["ac_annual"])
 
-    async def estimate(self, lat: float, lon: float, monthly_bill_usd: float) -> SolarEstimate:
-        return size_system(monthly_bill_usd, self.rate, await self.kwh_per_kw(lat, lon))
+    async def estimate(
+        self, lat: float, lon: float, monthly_bill_usd: float, rate: float | None = None
+    ) -> SolarEstimate:
+        """`rate` (USD per kWh) replaces the default rate."""
+        return size_system(monthly_bill_usd, self.rate if rate is None else rate, await self.kwh_per_kw(lat, lon))
 
 
 class MockSolar:
@@ -68,7 +73,9 @@ class MockSolar:
     def __init__(self, rate: float):
         self.rate = rate
 
-    async def estimate(self, lat: float, lon: float, monthly_bill_usd: float) -> SolarEstimate:
+    async def estimate(
+        self, lat: float, lon: float, monthly_bill_usd: float, rate: float | None = None
+    ) -> SolarEstimate:
         # Sun-belt-ish yield that falls off with latitude.
         kwh_per_kw = max(1100.0, 1900.0 - (abs(lat) - 25) * 30)
-        return size_system(monthly_bill_usd, self.rate, kwh_per_kw)
+        return size_system(monthly_bill_usd, self.rate if rate is None else rate, kwh_per_kw)

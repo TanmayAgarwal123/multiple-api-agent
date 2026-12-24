@@ -26,6 +26,7 @@ class CrmRecord:
     id: str
     status: str
     url: str = ""
+    other_statuses: tuple[str, ...] = ()  # statuses of further contacts with the same email or phone
 
 
 def _split_name(name: str) -> tuple[str, str]:
@@ -41,18 +42,20 @@ class HubSpotCrm:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     async def lookup(self, email: str, phone: str) -> CrmRecord | None:
-        filters = [{"propertyName": "email", "operator": "EQ", "value": email}] if email else [
-            {"propertyName": "phone", "operator": "EQ", "value": phone}
-        ]
+        """Contacts with this email OR phone; an email match comes first."""
+        wanted = {"email": email, "phone": phone}
+        groups = [{"filters": [{"propertyName": k, "operator": "EQ", "value": v}]} for k, v in wanted.items() if v]
         data = await request_json(
             "hubspot", "POST", f"{self.BASE}/crm/v3/objects/contacts/search", headers=self.headers,
-            json={"filterGroups": [{"filters": filters}], "properties": ["hs_lead_status"], "limit": 1},
+            idempotent=True,  # a search, despite the POST
+            json={"filterGroups": groups, "properties": ["hs_lead_status", "email", "phone"], "limit": 10},
         )
         results = data.get("results") or []
         if not results:
             return None
-        r = results[0]
-        return CrmRecord(id=r["id"], status=r["properties"].get("hs_lead_status") or "NEW")
+        results.sort(key=lambda r: (r["properties"].get("email") or "").lower() != email.lower())
+        statuses = [r["properties"].get("hs_lead_status") or "NEW" for r in results]
+        return CrmRecord(id=results[0]["id"], status=statuses[0], other_statuses=tuple(statuses[1:]))
 
     async def sync(self, lead: dict[str, Any], disposition: str, note: str) -> CrmRecord:
         first, last = _split_name(lead["name"])
@@ -66,7 +69,7 @@ class HubSpotCrm:
         existing = await self.lookup(lead.get("email", ""), lead["phone"])
         if existing:
             await request_json("hubspot", "PATCH", f"{self.BASE}/crm/v3/objects/contacts/{existing.id}",
-                               headers=self.headers, json={"properties": props})
+                               headers=self.headers, json={"properties": props}, idempotent=True)
             contact_id = existing.id
         else:
             created = await request_json("hubspot", "POST", f"{self.BASE}/crm/v3/objects/contacts",

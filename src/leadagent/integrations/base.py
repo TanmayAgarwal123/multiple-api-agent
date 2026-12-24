@@ -9,6 +9,7 @@ import httpx
 DEFAULT_TIMEOUT = httpx.Timeout(6.0, connect=3.0)
 # Generic client name: never send user-identifying details to third parties.
 USER_AGENT = "leadagent-demo/0.1"
+NOTHING_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class IntegrationError(Exception):
@@ -25,21 +26,36 @@ def client(**kw: Any) -> httpx.AsyncClient:
 
 
 async def request_json(
-    service: str, method: str, url: str, *, retries: int = 1, **kw: Any
+    service: str,
+    method: str,
+    url: str,
+    *,
+    retries: int = 1,
+    idempotent: bool | None = None,
+    headers: dict[str, str] | None = None,
+    **kw: Any,
 ) -> Any:
-    """HTTP request with timeout and one retry on network errors / 5xx."""
-    last: Exception | None = None
-    for _ in range(retries + 1):
+    """HTTP request with a timeout, repeated only when that cannot do the work twice.
+
+    Connection failures are always retried, because nothing was sent. Timeouts and 5xx answers are
+    retried only for idempotent requests: GET, or whatever the caller marks as such.
+    """
+    if idempotent is None:
+        idempotent = method.upper() in ("GET", "HEAD")
+    attempt = 0
+    while True:
         try:
-            async with client(headers=kw.pop("headers", {})) as c:
+            async with client(headers=headers or {}) as c:
                 resp = await c.request(method, url, **kw)
-            if resp.status_code >= 500:
-                last = IntegrationError(service, f"HTTP {resp.status_code}")
-                continue
-            if resp.status_code >= 400:
-                raise IntegrationError(service, f"HTTP {resp.status_code}: {resp.text[:200]}")
-            return resp.json() if resp.content else {}
         except httpx.HTTPError as e:
-            last = IntegrationError(service, f"{type(e).__name__}: {e}")
-    assert last is not None
-    raise last
+            error = IntegrationError(service, f"{type(e).__name__}: {e}")
+            repeatable = idempotent or isinstance(e, NOTHING_SENT)
+        else:
+            if resp.status_code < 400:
+                return resp.json() if resp.content else {}
+            if resp.status_code < 500:
+                raise IntegrationError(service, f"HTTP {resp.status_code}: {resp.text[:200]}")
+            error, repeatable = IntegrationError(service, f"HTTP {resp.status_code}"), idempotent
+        if not repeatable or attempt >= retries:
+            raise error
+        attempt += 1

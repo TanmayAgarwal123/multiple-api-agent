@@ -17,8 +17,23 @@
         <div class="brand-sub">Outbound qualification agent "Ava"</div>
       </div>
     </div>
-    <div id="integrations" class="pills" aria-label="Integration status"></div>
+    <div class="topbar-right">
+      <div id="integrations" class="pills" aria-label="Integration status"></div>
+      <a class="nav-link" href="/static/ops.html">Campaigns and evidence</a>
+    </div>
   </header>
+
+  <dialog id="login" class="login" aria-labelledby="login-title">
+    <form id="login-form">
+      <h1 id="login-title">Access token</h1>
+      <p>Use the value of <code>API_TOKEN</code>, or the token in the file named when the server started
+        (<code>data/api_token</code>).</p>
+      <label for="login-token">Token</label>
+      <input id="login-token" type="password" autocomplete="current-password" required />
+      <p id="login-error" class="login-error" role="alert"></p>
+      <button class="btn primary" type="submit">Open dashboard</button>
+    </form>
+  </dialog>
 
   <main class="grid">
     <!-- Leads + history -->
@@ -42,7 +57,7 @@
         </div>
       </div>
       <div class="metrics">
-        <div class="metric"><span class="label">Voice-to-voice</span><span id="m-latency" class="value">–</span></div>
+        <div class="metric"><span class="label" title="From the detected end of the lead's turn to the start of the reply. The caller also waits for turn detection and the network.">Response start</span><span id="m-latency" class="value">–</span></div>
         <div class="metric"><span class="label">Tool calls</span><span id="m-tools" class="value">0</span></div>
         <div class="metric"><span class="label">Turns</span><span id="m-turns" class="value">0</span></div>
         <div class="metric"><span class="label">Disposition</span><span id="m-dispo" class="value">–</span></div>

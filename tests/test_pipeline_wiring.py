@@ -1,10 +1,40 @@
-"""Builds the real Pipecat pipeline with dummy keys (no network) to catch API drift."""
+"""Builds the real Pipecat pipeline with dummy keys (no network) to catch API drift, then runs it with the
+speech and model providers replaced by local fakes. Everything between them is the real pipeline."""
+
+import asyncio
+import wave
 
 import pytest
+from pipecat.audio.dtmf.types import KeypadEntry
+from pipecat.frames.frames import (
+    InputAudioRawFrame,
+    InputDTMFFrame,
+    LLMContextFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
+    LLMTextFrame,
+    TranscriptionFrame,
+    TTSAudioRawFrame,
+)
+from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.services.tts_service import TTSService
+from pipecat.transports.base_input import BaseInputTransport
+from pipecat.transports.base_output import BaseOutputTransport
+from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
+from leadagent import audit, db
 from leadagent.agent import bot
+from leadagent.agent.disclosure import GOODBYE, opening_text
+from leadagent.agent.tools import run_tool
+from leadagent.calls import CallService
+
+RATE = 8000
 
 
 class DummyWebSocket:
@@ -37,14 +67,262 @@ async def test_pipeline_builds_and_registers_handlers(session, monkeypatch):
     result = await bot.run_call(transport, session, telephony=True)
     assert captured["ran"] and len(captured["workers"]) == 1
     assert result is None  # no audio captured
-    assert session.end_call is not None
+    assert session.end_call and session.on_opt_out and session.stop_recording
 
 
-@pytest.mark.parametrize("seconds", [1])
-def test_write_wav(tmp_path, seconds):
-    import wave
+class FakeOutput(BaseOutputTransport):
+    played = 0  # samples of speech; Pipecat also writes silence
 
-    p = tmp_path / "x.wav"
-    bot.write_wav(p, b"\x00\x00" * 2 * 8000 * seconds, 8000, 2)
-    with wave.open(str(p)) as wf:
-        assert wf.getnchannels() == 2 and wf.getframerate() == 8000 and wf.getnframes() == 8000 * seconds
+    async def start(self, frame):
+        await super().start(frame)
+        await self.set_transport_ready(frame)
+
+    async def write_audio_frame(self, frame):
+        await asyncio.sleep(0.005)  # an eighth of real time, so there is time to interrupt
+        self.played += frame.audio.count(b"\x01")
+        return True
+
+
+class FakeInput(BaseInputTransport):
+    async def start(self, frame):
+        await super().start(frame)
+        await self.set_transport_ready(frame)
+
+
+class FakeTransport(BaseTransport):
+    def __init__(self):
+        super().__init__()
+        params = TransportParams(audio_in_enabled=True, audio_out_enabled=True)
+        self._in, self._out = FakeInput(params), FakeOutput(params)
+        self._register_event_handler("on_client_connected")
+        self._register_event_handler("on_client_disconnected")
+
+    def input(self):
+        return self._in
+
+    def output(self):
+        return self._out
+
+
+class FakeStt(FrameProcessor):
+    def __init__(self, **kwargs):
+        super().__init__()
+
+    Settings = dict
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+
+
+class FakeLlm(FakeStt):
+    requests = 0
+
+    async def process_frame(self, frame, direction):
+        if not isinstance(frame, LLMContextFrame):
+            await super().process_frame(frame, direction)
+            return
+        await FrameProcessor.process_frame(self, frame, direction)
+        FakeLlm.requests += 1
+        for out in (LLMFullResponseStartFrame(), LLMTextFrame("Do you own the home?"), LLMFullResponseEndFrame()):
+            await self.push_frame(out)
+
+
+def speech(text):
+    return b"\x01\x00" * (RATE * len(text) // 60)
+
+
+class FakeTts(TTSService):
+    def __init__(self):
+        super().__init__(push_start_frame=True, push_stop_frames=True, stop_frame_timeout_s=0.05, sample_rate=RATE)
+
+    async def run_tts(self, text, context_id):
+        yield TTSAudioRawFrame(speech(text), RATE, 1, context_id=context_id)
+
+
+def fake_tts_service(**kwargs):
+    return FakeTts()
+
+
+fake_tts_service.Settings = dict
+
+
+class LiveCall:
+    """One pipeline run, driven the way Twilio and a caller would."""
+
+    def __init__(self, session):
+        self.session, self.transport = session, FakeTransport()
+        self.task = asyncio.create_task(bot.run_call(self.transport, session, telephony=True))
+
+    async def connect(self):
+        await self.until(lambda: self.session.end_call or self.task.done())
+        assert not self.task.done(), self.task.exception()
+        await asyncio.sleep(0.1)  # StartFrame has to get through first
+        await self.transport._call_event_handler("on_client_connected", None)
+
+    async def says(self, text):
+        await self.transport.input().push_frame(TranscriptionFrame(text, "", "", finalized=True))
+
+    async def presses(self, key):
+        await self.transport.input().push_frame(InputDTMFFrame(button=key))
+
+    async def talks(self, seconds):
+        for _ in range(int(seconds * 50)):
+            await self.transport.input().push_frame(InputAudioRawFrame(b"\x02\x00" * (RATE // 50), RATE, 1))
+            await asyncio.sleep(0.001)
+
+    async def hangs_up(self):
+        await self.transport._call_event_handler("on_client_disconnected", None)
+        return await asyncio.wait_for(self.task, 5)
+
+    @staticmethod
+    async def until(condition, timeout=8):
+        async with asyncio.timeout(timeout):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    def agent_lines(self):
+        return [t["text"] for t in self.session.transcript if t["role"] == "agent"]
+
+
+def kinds():
+    return [e.kind for e in entries()]
+
+
+def entries(kind=None):
+    with db.session_scope() as s:
+        rows = s.exec(db.select(audit.AuditEntry).order_by(audit.AuditEntry.seq)).all()
+    return [e for e in rows if kind in (None, e.kind)]
+
+
+@pytest.fixture
+async def call(session, monkeypatch):
+    FakeLlm.requests = 0
+    monkeypatch.setattr(bot, "DeepgramSTTService", FakeStt)
+    monkeypatch.setattr(bot, "AnthropicLLMService", FakeLlm)
+    monkeypatch.setattr(bot, "CartesiaTTSService", fake_tts_service)
+
+    def params(**kwargs):  # end the lead's turn quickly, without audio for the turn detector
+        return LLMUserAggregatorParams(user_turn_strategies=UserTurnStrategies(
+            start=[TranscriptionUserTurnStartStrategy()],
+            stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.05)],
+        ), user_turn_stop_timeout=0.2, **kwargs)
+
+    monkeypatch.setattr(bot, "LLMUserAggregatorParams", params)
+    live = LiveCall(session)
+    await live.connect()
+    yield live
+    if not live.task.done():
+        await live.hangs_up()
+
+
+async def test_disclosure_is_spoken_without_the_model_then_recording_starts(call, session):
+    await call.until(lambda: "recording_started" in kinds())
+    assert FakeLlm.requests == 0
+    assert call.agent_lines() == [opening_text(session.settings, session.lead)]
+    [entry] = entries("disclosure_spoken")
+    assert '"delivered":true' in entry.data.replace(" ", "")
+
+    await call.talks(6)  # more than one chunk
+    await call.says("Sure, go ahead")
+    await call.until(lambda: FakeLlm.requests == 1)
+    path = await call.hangs_up()
+    assert path == session.settings.recordings_dir / "call1.wav"
+    with wave.open(str(path)) as wav:
+        assert (wav.getnchannels(), wav.getframerate()) == (2, RATE) and wav.getnframes() >= 5 * RATE
+
+
+async def test_interrupted_twice_goes_on_without_recording(call, session):
+    await call.until(lambda: call.transport.output() and FakeLlm.requests == 0)
+    await asyncio.sleep(0.2)
+    await call.says("Who is this?")
+    await call.until(lambda: len(entries("disclosure_spoken")) == 1)
+    await asyncio.sleep(0.5)
+    assert FakeLlm.requests == 0  # the disclosure is repeated before the model may answer
+    await call.says("What do you want?")
+    await call.until(lambda: FakeLlm.requests == 1)
+    await call.talks(1)
+    assert [('"delivered":true' in e.data.replace(" ", "")) for e in entries("disclosure_spoken")] == [False, False]
+    assert "recording_started" not in kinds()
+    assert await call.hangs_up() is None
+    assert not (session.settings.recordings_dir / "call1.wav").exists()
+
+
+async def test_one_interruption_repeats_the_disclosure_and_then_records(call):
+    await asyncio.sleep(0.2)
+    await call.says("Hello?")
+    await call.until(lambda: "recording_started" in kinds())
+    assert FakeLlm.requests == 0
+    assert len(entries("disclosure_spoken")) == 2
+
+
+async def test_opt_out_by_voice_ends_with_the_fixed_goodbye(call, session, lead):
+    await call.until(lambda: "recording_started" in kinds())
+    await call.says("Please stop calling me")
+    await call.until(lambda: session.opted_out)
+    assert lead.phone in db.dnc_phones()
+    await asyncio.wait_for(call.task, 8)
+    assert call.agent_lines()[-1] == GOODBYE
+    assert session.disposition == "dnc_request"
+
+
+@pytest.mark.parametrize("pause", [0, 0.1])
+async def test_talking_over_the_goodbye_does_not_cut_it_off(call, session, pause):
+    await call.until(lambda: "recording_started" in kinds())
+    await call.says("Please stop calling me")
+    await call.until(lambda: session.opted_out)
+    call.transport.output().played = 0
+    await asyncio.sleep(pause)
+    await call.says("Wait, what about the price?")
+    await asyncio.wait_for(call.task, 8)
+    assert FakeLlm.requests == 0
+    # Audio, not the transcript: Pipecat closes the transcript turn at the interruption although it plays on.
+    assert call.transport.output().played >= 0.9 * len(speech(GOODBYE)) / 2
+
+
+async def test_key_nine_opts_out_and_ends_the_call(call, session, lead):
+    for key in (KeypadEntry.ONE, KeypadEntry.STAR, KeypadEntry.ZERO):
+        await call.presses(key)
+    await asyncio.sleep(0.1)
+    assert not session.opted_out and lead.phone not in db.dnc_phones()
+    await call.presses(KeypadEntry.NINE)
+    await asyncio.wait_for(call.task, 8)
+    assert lead.phone in db.dnc_phones() and session.disposition == "dnc_request"
+    assert FakeLlm.requests == 0
+
+
+async def test_opt_out_ends_the_call_even_if_the_goodbye_never_plays(call, session, monkeypatch):
+    async def stuck(self, frame):
+        await asyncio.sleep(3600)
+
+    assert bot.HARD_STOP_S < 10
+    monkeypatch.setattr(bot, "HARD_STOP_S", 0.3)
+    monkeypatch.setattr(FakeOutput, "write_audio_frame", stuck)
+    await session.opt_out("transcript", "stop calling")
+    await asyncio.wait_for(call.task, 5)
+
+
+async def test_declining_deletes_the_recording(call, session):
+    await call.until(lambda: "recording_started" in kinds())
+    path = session.settings.recordings_dir / "call1.wav"
+    await call.talks(12)
+    await call.until(path.exists)
+    r = await run_tool(session, "decline_recording", {})
+    assert r["ok"] and not path.exists()
+    await call.talks(6)
+    result = await call.hangs_up()
+    assert result is None and not path.exists()
+
+    db.update_call("call1", status=db.CallStatus.IN_PROGRESS)
+    service = CallService(session.settings, session.integrations, session.bus)
+    await service.finish(session, result)
+    row = db.get_call("call1")
+    assert (row.status, row.recording_path) == (db.CallStatus.COMPLETED, "") and not path.exists()
+
+
+async def test_declining_before_the_disclosure_ends_prevents_recording(call, session):
+    await run_tool(session, "decline_recording", {})
+    await call.until(lambda: entries("disclosure_spoken"))
+    assert "recording_started" not in kinds()
+    await call.talks(1)
+    assert await call.hangs_up() is None

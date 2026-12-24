@@ -1,58 +1,132 @@
 """Post-call pipeline: summarize -> CRM -> email (with recording) -> Slack.
 
-Each step records its own status on the call. Steps already marked `ok` are
-skipped, so `process_call` can be re-run safely to retry only what failed.
+Each step records its own status on the call and is written as `running` before it starts:
+  ok       done; never repeated
+  failed   retried from the dashboard
+  skipped  not wanted, because nobody answered
+A `running` step found at the start of a run was cut off by a crash. The summary and the email (which
+has an idempotency key) are simply run again. CRM and Slack may already have been delivered, and so may an
+email whose key has expired, so they become `failed` with `in_doubt` set and only a manual retry repeats them.
 """
 
 from __future__ import annotations
 
+import asyncio
 import html
-from datetime import UTC, datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
+import httpx
 from loguru import logger
 
 from leadagent import db
 from leadagent.config import Settings
+from leadagent.db import CallOutcome, CallStatus, Clock, utcnow
 from leadagent.events import EventBus
 from leadagent.integrations import Integrations
+from leadagent.integrations.base import IntegrationError
+from leadagent.security import signed_recording_url
 from leadagent.summarize import CallSummary, summarize
 
 STEPS = ("summary", "crm", "email", "slack")
+UNANSWERED = (CallOutcome.NO_ANSWER, CallOutcome.BUSY, CallOutcome.FAILED, CallOutcome.VOICEMAIL)
+NOT_REPEATABLE = ("crm", "slack")
+IDEMPOTENCY_KEY_LIFE = timedelta(hours=24)  # Resend forgets keys after this
+
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
-async def process_call(call_id: str, settings: Settings, integrations: Integrations, bus: EventBus) -> dict[str, Any]:
-    call = db.get_call(call_id)
+def email_key(call_id: str) -> str:
+    """The same for every attempt, so the provider sends one email per call."""
+    return f"{call_id}-email"
+
+
+def _refused(e: Exception) -> bool:
+    """The provider turned the request down, or never received it."""
+    return isinstance(e, IntegrationError) and str(e).removeprefix(f"{e.service}: ").startswith(("HTTP 4", "Connect"))
+
+
+async def process_call(
+    call_id: str,
+    settings: Settings,
+    integrations: Integrations,
+    bus: EventBus,
+    *,
+    clock: Clock = utcnow,
+    manual: bool = False,
+) -> dict[str, Any]:
+    """Run every step that is not done yet. Concurrent runs for one call take turns, so each step runs once."""
+    lock = _locks.setdefault(call_id, asyncio.Lock())
+    async with lock:
+        return await _process(call_id, settings, integrations, bus, clock, manual)
+
+
+async def _process(
+    call_id: str, settings: Settings, integrations: Integrations, bus: EventBus, clock: Clock, manual: bool
+) -> dict[str, Any]:
+    call = db.get_call(call_id)  # read after taking the lock: an earlier run may have done the work
     lead = db.get_lead(call.lead_id) if call else None
     if call is None or lead is None:
         raise KeyError(call_id)
     delivery: dict[str, Any] = dict(call.delivery or {})
-    db.update_call(call_id, status=db.CallStatus.PROCESSING)
+    unanswered = call.outcome in UNANSWERED
+    transcript = [] if unanswered else call.transcript  # a voicemail greeting is not a conversation
+
+    def record(name: str, status: str, detail: str = "", **extra: Any) -> None:
+        delivery[name] = {"status": status, "detail": detail, "ts": clock().isoformat(), **extra}
+        db.update_call(call_id, delivery=dict(delivery))
+
+    now = clock()
+    key_expired = call.ended_at is None or now - call.ended_at > IDEMPOTENCY_KEY_LIFE
+    for name in (*NOT_REPEATABLE, "email") if key_expired else NOT_REPEATABLE:
+        if (delivery.get(name) or {}).get("status") == "running":
+            record(name, "failed", "interrupted; delivery unknown", in_doubt=True)
+    # An email that failed without a clear refusal can be repeated safely only while its key is alive.
+    email, asked_first = delivery.get("email") or {}, False
+    if key_expired and email.get("maybe_sent"):
+        record("email", "failed", "it may have been delivered; retry once more to send it anyway", in_doubt=True)
+        asked_first = True
+    db.update_call(call_id, status=CallStatus.PROCESSING)
     await bus.publish(call_id, "postcall_started", {"steps": list(STEPS)})
 
     lead_d = lead.model_dump(include={"name", "phone", "email", "address", "state"})
     recording = Path(call.recording_path) if call.recording_path else None
-    recording_url = f"{settings.public_base_url}/recordings/{call_id}.wav" if recording else ""
+    # A repeated email must have the same content while its idempotency key is alive, so the link's
+    # expiry counts from the end of the call. After that, a fresh link is more useful.
+    link_from = now if key_expired else call.ended_at
+    recording_url = signed_recording_url(settings, call_id, now=link_from) if recording else ""
     summary = CallSummary.model_validate(call.summary) if call.summary else None
 
     async def step(name: str, fn) -> None:
-        if (delivery.get(name) or {}).get("status") == "ok":
+        before = delivery.get(name) or {}
+        if before.get("status") in ("ok", "skipped"):
             return
-        await bus.publish(call_id, "postcall_step", {"step": name, "status": "running"})
-        try:
-            detail = await fn()
-            delivery[name] = {"status": "ok", "detail": detail, "ts": datetime.now(UTC).isoformat()}
-        except Exception as e:
-            logger.exception(f"[{call_id}] post-call step {name} failed")
-            delivery[name] = {"status": "failed", "detail": f"{type(e).__name__}: {e}"[:300],
-                              "ts": datetime.now(UTC).isoformat()}
-        db.update_call(call_id, delivery=dict(delivery))
+        if before.get("in_doubt") and (not manual or (name == "email" and asked_first)):
+            await bus.publish(call_id, "postcall_step", {"step": name, **before})
+            return
+        if unanswered and name in ("email", "slack"):
+            record(name, "skipped", "nobody answered")
+        else:
+            record(name, "running")
+            await bus.publish(call_id, "postcall_step", {"step": name, "status": "running"})
+            try:
+                record(name, "ok", await fn())
+            except Exception as e:
+                if isinstance(e, IntegrationError | httpx.HTTPError):  # expected now and then; the trace adds nothing
+                    logger.warning(f"[{call_id}] post-call step {name} failed: {type(e).__name__}")
+                else:
+                    logger.exception(f"[{call_id}] post-call step {name} failed")
+                # A refusal now says nothing about an earlier attempt whose reply was lost.
+                unclear = {"maybe_sent": True} if name == "email" and (
+                    before.get("maybe_sent") or before.get("status") == "running" or not _refused(e)) else {}
+                record(name, "failed", f"{type(e).__name__}: {e}"[:300], **unclear)
         await bus.publish(call_id, "postcall_step", {"step": name, **delivery[name]})
 
     async def do_summary() -> str:
         nonlocal summary
-        summary = await summarize(settings, call.transcript, lead_d, call.facts, call.disposition)
+        summary = await summarize(settings, transcript, lead_d, call.facts, call.disposition)
         db.update_call(call_id, summary=summary.model_dump())
         return f"score {summary.score} via {summary.source}"
 
@@ -75,6 +149,7 @@ async def process_call(call_id: str, settings: Settings, integrations: Integrati
             subject=f"[{s.score}/100] {lead.name} - {call.disposition or 'call'} - SunPeak voice agent",
             html=render_email(lead_d, call, s, recording_url),
             attachment=recording,
+            idempotency_key=email_key(call_id),
         )
         return f"{integrations.email.mode}: {msg_id}"
 
@@ -86,15 +161,25 @@ async def process_call(call_id: str, settings: Settings, integrations: Integrati
     for name, fn in zip(STEPS, (do_summary, do_crm, do_email, do_slack), strict=True):
         await step(name, fn)
 
-    ok = all((delivery.get(n) or {}).get("status") == "ok" for n in STEPS)
-    db.update_call(call_id, status=db.CallStatus.COMPLETED if ok else db.CallStatus.FAILED)
+    ok = all((delivery.get(n) or {}).get("status") in ("ok", "skipped") for n in STEPS)
+    final = CallStatus.NO_ANSWER if unanswered else CallStatus.COMPLETED
+    db.update_call(call_id, status=final if ok else CallStatus.FAILED)
     await bus.publish(call_id, "postcall_finished", {"ok": ok})
     return delivery
+
+
+TRANSFER_TEXT = {
+    "connected": "accepted by a person",
+    "no_answer": "asked for a person, nobody accepted: call back",
+    "failed": "asked for a person, the transfer failed: call back",
+    "simulated": "simulated (no phone call)",
+}
 
 
 def _facts_rows(call: db.Call, s: CallSummary) -> list[tuple[str, str]]:
     est = call.facts.get("solar_estimate") or {}
     appt = call.facts.get("appointment") or {}
+    transfer = (call.facts.get("transfer") or {}).get("status")
     rows = [
         ("Disposition", call.disposition or "-"),
         ("Qualified", "yes" if s.qualified else "no"),
@@ -106,6 +191,8 @@ def _facts_rows(call: db.Call, s: CallSummary) -> list[tuple[str, str]]:
         ("Site survey", appt.get("spoken", "-")),
         ("Next action", s.next_action),
     ]
+    if transfer:
+        rows.insert(1, ("Transfer", TRANSFER_TEXT.get(transfer, transfer)))
     return rows
 
 
@@ -123,18 +210,25 @@ def render_email(lead: dict[str, Any], call: db.Call, s: CallSummary, recording_
 <h2 style="margin-bottom:4px">{e(lead['name'])} &middot; score {s.score}/100</h2>
 <p style="color:#555;margin-top:0">{e(lead['phone'])} &middot; {e(lead.get('address') or '')}</p>
 <p>{e(s.summary)}</p>{rec}<table>{rows}</table>
-<h3>Transcript</h3>{transcript or '<p>(empty)</p>'}</div>"""
+<h3>Transcript</h3>{transcript or '<p>(empty)</p>'}
+<p style="color:#999;font-size:12px">Call {e(call.id)}</p></div>"""
+
+
+def _slack_text(text: str) -> str:
+    """Stops lead-supplied text from becoming a Slack mention or link."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def render_slack(lead: dict[str, Any], call: db.Call, s: CallSummary, recording_url: str):
     emoji = ":large_green_circle:" if s.qualified else ":white_circle:"
-    text = f"{emoji} {lead['name']} - {call.disposition or 'call'} - score {s.score}/100"
-    fields = [{"type": "mrkdwn", "text": f"*{k}*\n{v}"} for k, v in _facts_rows(call, s)[:8]]
+    text = f"{emoji} {_slack_text(lead['name'])} - {call.disposition or 'call'} - score {s.score}/100"
+    fields = [{"type": "mrkdwn", "text": f"*{k}*\n{_slack_text(v)}"} for k, v in _facts_rows(call, s)[:8]]
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": text[:150]}},
-        {"type": "section", "text": {"type": "mrkdwn", "text": s.summary}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": _slack_text(s.summary)}},
         {"type": "section", "fields": fields},
     ]
     if recording_url:
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f":studio_microphone: <{recording_url}|Play recording>"}})
+        link = f":studio_microphone: <{recording_url}|Play recording>"
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": link}})
     return text, blocks

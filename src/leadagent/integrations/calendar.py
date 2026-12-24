@@ -10,6 +10,10 @@ from zoneinfo import ZoneInfo
 from leadagent.integrations.base import IntegrationError, request_json
 
 
+class BookingInDoubt(IntegrationError):
+    """The provider may have accepted the booking, but we never got a clear answer. Do not try again."""
+
+
 @dataclass
 class Booking:
     id: str
@@ -55,22 +59,40 @@ class CalComCalendar:
         return sorted(out)
 
     async def book(self, start: datetime, name: str, email: str, tz: str) -> Booking:
-        data = await request_json(
-            "calcom",
-            "POST",
-            f"{self.BASE}/bookings",
-            headers=self._headers("2024-08-13"),
-            json={
-                "start": start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-                "eventTypeId": self.event_type_id,
-                "attendee": {"name": name, "email": email or "noreply@example.com", "timeZone": tz},
-                "metadata": {"source": "voice-agent"},
-            },
-        )
+        try:
+            data = await request_json(
+                "calcom",
+                "POST",
+                f"{self.BASE}/bookings",
+                retries=0,
+                headers=self._headers("2024-08-13"),
+                json={
+                    "start": start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "eventTypeId": self.event_type_id,
+                    "attendee": {"name": name, "email": email or "noreply@example.com", "timeZone": tz},
+                    "metadata": {"source": "voice-agent"},
+                },
+            )
+        except IntegrationError as e:
+            reason = str(e).removeprefix("calcom: ")
+            # Refused, or never sent: nothing was booked. Anything else may have been accepted.
+            if reason.startswith(("HTTP 4", "Connect")):
+                raise
+            raise BookingInDoubt("calcom", reason) from e
         uid = (data.get("data") or {}).get("uid")
         if not uid:
-            raise IntegrationError("calcom", "booking response had no uid")
+            raise BookingInDoubt("calcom", "booking response had no uid")
         return Booking(id=uid, start=start, attendee_name=name, attendee_email=email)
+
+    async def cancel(self, booking_id: str) -> None:
+        """Endpoint and version header follow Cal.com's v2 docs (read December 2026). Not exercised live."""
+        await request_json(
+            "calcom",
+            "POST",
+            f"{self.BASE}/bookings/{booking_id}/cancel",
+            headers=self._headers("2026-02-25"),
+            json={"cancellationReason": "Rescheduled on the call"},
+        )
 
 
 class MockCalendar:
@@ -103,3 +125,9 @@ class MockCalendar:
         b = Booking(id=f"mock-{uuid.uuid4().hex[:8]}", start=start, attendee_name=name, attendee_email=email)
         self.booked[start] = b
         return b
+
+    async def cancel(self, booking_id: str) -> None:
+        start = next((start for start, b in self.booked.items() if b.id == booking_id), None)
+        if start is None:
+            raise IntegrationError("calendar", "no such booking")
+        del self.booked[start]

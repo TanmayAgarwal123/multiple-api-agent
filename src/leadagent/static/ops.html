@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Campaigns and evidence - SunPeak Voice Ops</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <style>
+    .ops { display: grid; gap: 14px; padding: 14px; grid-template-columns: minmax(0, 1fr) 380px; align-items: start; }
+    .ops-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+    .ops-col .panel { overflow: visible; }
+    .body { padding: 4px 14px 14px; }
+    .body > p { margin: 0 0 10px; }
+    .scroll { overflow: auto; max-height: 460px; }
+    .ops table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .ops th { text-align: left; font-weight: 500; font-size: 12px; color: var(--dim); padding: 4px 10px 6px 0; }
+    .ops td { padding: 8px 10px 8px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
+    .ops td.nowrap { white-space: nowrap; }
+    .ops a { color: var(--sun); }
+    .ops form { display: grid; gap: 8px; margin-top: 10px; }
+    .ops form.inline { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; }
+    .ops label { display: grid; gap: 4px; font-size: 12px; color: var(--dim); min-width: 0; }
+    .ops label.check { grid-template-columns: auto 1fr; align-items: center; gap: 8px; }
+    .ops :is(input:not([type=checkbox]), select, textarea) {
+      width: 100%; min-width: 0; padding: 7px 9px; font: 13px Inter, system-ui, sans-serif; color: var(--text);
+      background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; color-scheme: dark;
+    }
+    .ops summary { cursor: pointer; font-size: 13px; font-weight: 500; margin-top: 10px; }
+    .ops :focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+    .funnel { display: grid; grid-template-columns: max-content minmax(60px, 1fr) max-content; gap: 6px 12px; align-items: center; font-size: 13px; margin: 0 0 14px; }
+    .bar { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+    .bar i { display: block; height: 100%; background: var(--sun); }
+    .hash { font: 11px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+    #message { position: sticky; bottom: 0; margin: 0; padding: 10px 20px; background: var(--panel-2); border-top: 1px solid var(--line); }
+    #message.bad { color: var(--bad); }
+    @media (max-width: 1100px) { .ops { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">SunPeak Solar <span class="dim">/ Voice Ops</span></div>
+        <div class="brand-sub">Campaigns and evidence</div>
+      </div>
+    </div>
+    <a class="nav-link" href="/">Calls</a>
+  </header>
+
+  <dialog id="login" class="login" aria-labelledby="login-title">
+    <form id="login-form">
+      <h1 id="login-title">Access token</h1>
+      <p>Use the value of <code>API_TOKEN</code>, or the token in the file named when the server started
+        (<code>data/api_token</code>).</p>
+      <label for="login-token">Token</label>
+      <input id="login-token" type="password" autocomplete="current-password" required />
+      <p id="login-error" class="login-error" role="alert"></p>
+      <button class="btn primary" type="submit">Open</button>
+    </form>
+  </dialog>
+
+  <main class="ops">
+    <div class="ops-col">
+      <section class="panel">
+        <div class="panel-head"><h2>Campaigns</h2><span class="hint">every attempt runs the full gate again</span></div>
+        <div class="body">
+          <div id="campaigns"></div>
+          <details>
+            <summary>New campaign</summary>
+            <form id="campaign-form" class="inline">
+              <label>Name <input name="name" required maxlength="200" /></label>
+              <label>Mode
+                <select name="mode">
+                  <option value="simulated">Simulated (no phone calls)</option>
+                  <option value="phone">Phone</option>
+                </select>
+              </label>
+              <label>Attempt days <input name="day_offsets" value="0, 1, 3, 7" required /></label>
+              <label>Calls at once <input name="max_concurrent" type="number" min="1" value="1" required /></label>
+              <button class="btn primary" type="submit">Create campaign</button>
+            </form>
+          </details>
+        </div>
+      </section>
+
+      <section class="panel" id="campaign-panel" hidden>
+        <div class="panel-head"><h2 id="campaign-title"></h2><span class="hint" id="campaign-label"></span></div>
+        <div class="body">
+          <p id="campaign-reason"></p>
+          <div class="row-actions">
+            <button class="btn primary" id="campaign-start">Start</button>
+            <button class="btn" id="campaign-pause">Pause new calls</button>
+          </div>
+          <div id="funnel" class="funnel"></div>
+          <div id="items" class="scroll" tabindex="0" role="region" aria-label="Leads in this campaign"></div>
+          <form id="import-form" class="inline">
+            <label>Import leads (CSV, see examples/leads.csv) <input name="file" type="file" accept=".csv,text/csv" required /></label>
+            <button class="btn" type="submit">Import</button>
+          </form>
+          <div id="import-report" class="scroll" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Gate decisions</h2><span class="hint">latest 50, from the audit log</span></div>
+        <div id="decisions" class="body scroll" tabindex="0" role="region" aria-label="Gate decisions"></div>
+      </section>
+    </div>
+
+    <div class="ops-col">
+      <section class="panel">
+        <div class="panel-head"><h2>Audit log</h2></div>
+        <div id="audit" class="body"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>National registry file</h2></div>
+        <div class="body">
+          <div id="registry"></div>
+          <details>
+            <summary>Load a file</summary>
+            <form id="registry-form">
+              <label>Registry file <input name="file" type="file" required /></label>
+              <label>Area codes it covers <input name="area_codes" placeholder="602, 480" required /></label>
+              <label>Downloaded on <input name="downloaded_on" type="date" required /></label>
+              <button class="btn" type="submit">Load file</button>
+            </form>
+          </details>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Consent</h2><span class="hint">what the gate accepts now</span></div>
+        <div class="body">
+          <div id="consent" class="scroll" tabindex="0" role="region" aria-label="Consent per lead"></div>
+          <details>
+            <summary>Record written consent</summary>
+            <form id="consent-form">
+              <label>Lead <select name="lead" required></select></label>
+              <label>Seller named in the text <input name="seller" required /></label>
+              <label>Exact text the person agreed to <textarea name="text" rows="3" required></textarea></label>
+              <label>Source URL <input name="source_url" type="url" required /></label>
+              <label>Agreed at (your local time) <input name="captured_at" type="datetime-local" required /></label>
+              <label class="check"><input name="ai_voice_disclosed" type="checkbox" /> The text discloses automated or AI-voice calls</label>
+              <label class="check"><input name="not_condition_of_purchase" type="checkbox" /> The text says consent is not a condition of purchase</label>
+              <button class="btn" type="submit">Save record</button>
+            </form>
+          </details>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Do-not-call list</h2></div>
+        <div class="body">
+          <div id="dnc" class="scroll" tabindex="0" role="region" aria-label="Do-not-call list"></div>
+          <form id="dnc-form">
+            <label>Phone number <input name="phone" type="tel" required /></label>
+            <label>Reason <input name="reason" required maxlength="500" /></label>
+            <div class="row-actions">
+              <button class="btn danger" type="submit" value="add">Stop calls to this number</button>
+              <button class="btn" type="submit" value="remove">Allow again</button>
+            </div>
+            <span class="hint">Allowing a number again needs written consent recorded after the opt-out.</span>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+  <p id="message" role="status" hidden></p>
+
+  <script src="/static/ops.js" type="module"></script>
+</body>
+</html>

@@ -18,15 +18,19 @@ class ResendEmail:
     def __init__(self, api_key: str, sender: str):
         self.api_key, self.sender = api_key, sender
 
-    async def send(self, to: str, subject: str, html: str, attachment: Path | None) -> str:
+    async def send(
+        self, to: str, subject: str, html: str, attachment: Path | None, idempotency_key: str = ""
+    ) -> str:
         body: dict[str, Any] = {"from": self.sender, "to": [to], "subject": subject, "html": html}
         if attachment and attachment.exists():
             body["attachments"] = [
                 {"filename": attachment.name, "content": base64.b64encode(attachment.read_bytes()).decode()}
             ]
-        data = await request_json("resend", "POST", "https://api.resend.com/emails",
-                                  headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
-        return data.get("id", "")
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key  # Resend sends one email per key
+        return (await request_json("resend", "POST", "https://api.resend.com/emails", headers=headers, json=body,
+                                   idempotent=bool(idempotency_key))).get("id", "")
 
 
 class SlackWebhook:
@@ -52,9 +56,12 @@ class OutboxEmail:
     def __init__(self, outbox: Path):
         self.outbox = outbox
 
-    async def send(self, to: str, subject: str, html: str, attachment: Path | None) -> str:
+    async def send(
+        self, to: str, subject: str, html: str, attachment: Path | None, idempotency_key: str = ""
+    ) -> str:
         self.outbox.mkdir(parents=True, exist_ok=True)
-        msg_id = f"email-{uuid.uuid4().hex[:8]}"
+        # Named after the key: a repeated send replaces the file, as Resend ignores a repeated key.
+        msg_id = f"email-{idempotency_key.removesuffix('-email') or uuid.uuid4().hex[:8]}"
         (self.outbox / f"{msg_id}.html").write_text(
             f"<!-- to: {to} | subject: {subject} | attachment: {attachment} | "
             f"{datetime.now(UTC).isoformat()} -->\n{html}"

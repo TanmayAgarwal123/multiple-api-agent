@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from leadagent.agent.tools import missing_preconditions
 from leadagent.config import Settings
 
 
-class CallSummary(BaseModel):
+class ModelSummary(BaseModel):
+    """What the model is asked for. Fields that tools already know are overwritten by apply_facts."""
+
     summary: str = Field(description="2-3 sentence summary for a sales rep")
     qualified: bool
     score: int = Field(ge=0, le=100, description="Lead quality 0-100")
@@ -21,14 +26,11 @@ class CallSummary(BaseModel):
     objections: list[str] = Field(default_factory=list)
     sentiment: str = Field(default="neutral", description="positive | neutral | negative")
     next_action: str = Field(description="Concrete next step for the sales team")
+
+
+class CallSummary(ModelSummary):
+    booking: str = ""  # when the site survey is, from tool facts only
     source: str = "claude"
-
-
-SUMMARY_TOOL = {
-    "name": "record_call_summary",
-    "description": "Record the structured outcome of the qualification call.",
-    "input_schema": CallSummary.model_json_schema(),
-}
 
 
 def _render_transcript(transcript: list[dict[str, Any]]) -> str:
@@ -36,6 +38,51 @@ def _render_transcript(transcript: list[dict[str, Any]]) -> str:
 
 
 async def summarize(
+    settings: Settings,
+    transcript: list[dict[str, Any]],
+    lead: dict[str, Any],
+    facts: dict[str, Any],
+    disposition: str,
+) -> CallSummary:
+    summary = await _summarize(settings, transcript, lead, facts, disposition)
+    return apply_facts(summary, facts, disposition) if transcript else summary
+
+
+def apply_facts(summary: CallSummary, facts: dict[str, Any], disposition: str) -> CallSummary:
+    """Replace whatever the summary claims with what the tools recorded."""
+    appointment = facts.get("appointment") or {}
+    booked = bool(appointment)
+    qualified = disposition not in ("dnc_request", "not_qualified") and (booked or not missing_preconditions(facts))
+    score = 0 if disposition == "dnc_request" else min(summary.score, 100 if booked else 79 if qualified else 49)
+    text, next_action = summary.summary, summary.next_action
+    if not booked and (summary.booking or re.search(r"\b(re)?(book|schedul)", text, re.IGNORECASE)):
+        text += " (Correction: the records show no confirmed site survey booking.)"
+    if summary.qualified and not qualified:
+        text += " (Correction: the answers recorded on this call do not qualify the lead.)"
+
+    alerts = []
+    if doubt := facts.get("booking_in_doubt"):
+        alerts.append(f"Check the calendar: the booking for {doubt['spoken']} was not confirmed. Call the lead.")
+    if stale := facts.get("stale_booking"):
+        alerts.append(f"Cancel the old booking {stale['id']} ({stale['spoken']}) by hand.")
+    if appointment.get("confirmation"):
+        alerts.append("The lead has no email: confirm the survey by phone.")
+    if callback := facts.get("callback"):
+        alerts.append(f"Call back at {callback['local']} ({callback['tz']}).")
+    if disposition == "dnc_request":
+        alerts, next_action = [], "Do not contact."
+    return summary.model_copy(update={
+        "summary": text,
+        "qualified": qualified,
+        "score": score,
+        "homeowner": (facts.get("answers") or {}).get("homeowner") or summary.homeowner,
+        "monthly_bill_usd": facts.get("monthly_bill_usd"),
+        "booking": appointment.get("spoken", ""),
+        "next_action": " ".join([*alerts, next_action]),
+    })
+
+
+async def _summarize(
     settings: Settings,
     transcript: list[dict[str, Any]],
     lead: dict[str, Any],
@@ -62,15 +109,17 @@ async def summarize(
         "20-49 weak fit; 0-19 not a fit or asked not to be called. Use only what the transcript supports."
     )
     try:
-        resp = await client.messages.create(
+        resp = await client.messages.parse(
             model=settings.anthropic_summary_model,
-            max_tokens=1024,
-            tools=[SUMMARY_TOOL],
-            tool_choice={"type": "tool", "name": "record_call_summary"},
+            max_tokens=8000,  # includes thinking
+            output_config={"effort": "low"},
+            output_format=ModelSummary,
             messages=[{"role": "user", "content": prompt}],
         )
-        block = next(b for b in resp.content if b.type == "tool_use")
-        return CallSummary.model_validate(block.input)
+        if resp.stop_reason != "end_turn" or resp.parsed_output is None:
+            raise RuntimeError(f"no usable answer: {resp.stop_reason}")
+        text = next(b.text for b in resp.content if b.type == "text")
+        return CallSummary.model_validate({**json.loads(text), "source": "claude"})
     except Exception as e:
         logger.warning(f"Claude summary failed, using rules: {e}")
         return rule_based_summary(transcript, facts, disposition)
@@ -90,14 +139,20 @@ def rule_based_summary(transcript: list[dict[str, Any]], facts: dict[str, Any], 
     est = facts.get("solar_estimate") or {}
     parts = [f"Call ended with disposition '{disposition or 'unknown'}' after {len(transcript)} turns."]
     if bill:
-        parts.append(f"Lead reported a ~${bill:.0f}/mo bill; estimated savings ${est.get('annual_savings_usd', '?')}/yr.")
+        savings = est.get("annual_savings_usd", "?")
+        parts.append(f"Lead reported a ~${bill:.0f}/mo bill; estimated savings ${savings}/yr.")
     if booked:
         parts.append(f"Site survey booked for {facts['appointment']['spoken']}.")
+    answers = facts.get("answers") or {}
+    roof = [f"{answers['roof_age_years']:.0f} years old"] if "roof_age_years" in answers else []
+    roof += [f"shade: {answers['roof_shaded']}"] if "roof_shaded" in answers else []
     return CallSummary(
         summary=" ".join(parts),
         qualified=disposition == "qualified" or booked,
         score=score,
-        homeowner="unknown",
+        homeowner=answers.get("homeowner", "unknown"),
+        roof=", ".join(roof) or "unknown",
+        timeline=answers.get("timeline", "unknown"),
         monthly_bill_usd=bill,
         next_action="Confirm the site survey by text the day before." if booked
         else "Do not contact." if disposition == "dnc_request"

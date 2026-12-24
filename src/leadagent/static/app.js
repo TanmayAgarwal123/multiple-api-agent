@@ -2,13 +2,17 @@
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+const words = (s) => String(s ?? "").replace(/_/g, " ");
+
 const TOOL_LABELS = {
   verify_address: ["Geocode address", "OpenStreetMap"],
-  estimate_savings: ["Solar estimate", "NREL PVWatts"],
+  record_answers: ["Record answers", "facts"],
+  estimate_savings: ["Solar estimate", "solar model"],
   check_availability: ["Survey slots", "Cal.com"],
   book_appointment: ["Book site survey", "Cal.com"],
   transfer_to_human: ["Warm transfer", "Twilio"],
   add_to_dnc: ["Add to do-not-call", "DNC list"],
+  decline_recording: ["Stop recording", "agent"],
   end_call: ["End call", "agent"],
 };
 const STEP_LABELS = {
@@ -18,7 +22,18 @@ const STEP_LABELS = {
   slack: ["Slack alert", "Slack"],
 };
 
+const CALL_CHIPS = {
+  completed: "ok", blocked: "bad", failed: "bad", in_progress: "sun", processing: "info", dialing: "info", no_answer: "muted",
+};
+const TRANSFER_LABELS = {
+  connected: ["ok", "Transfer accepted"],
+  no_answer: ["bad", "Nobody accepted the transfer"],
+  failed: ["bad", "Transfer failed"],
+};
+
 const state = {
+  ws: null,
+  refresh: null,
   status: null,
   callId: null,
   live: false,
@@ -34,9 +49,38 @@ const state = {
 // ------------------------------------------------------------------ API
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (res.status === 401) showLogin();
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`);
+  }
   return res.json();
 }
+
+// ---------------------------------------------------------------- login
+function showLogin() {
+  if (!$("#login").open) $("#login").showModal();
+}
+
+$("#login").addEventListener("cancel", (e) => e.preventDefault()); // Escape must not reveal an empty dashboard
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#login-error").textContent = "";
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: $("#login-token").value.trim() }),
+  }).catch(() => null);
+  if (!res?.ok) {
+    $("#login-error").textContent = !res ? "The server did not answer."
+      : res.status === 429 ? "Too many attempts. Wait a minute and try again." : "That token is not correct.";
+    return;
+  }
+  $("#login-token").value = "";
+  $("#login").close();
+  start();
+});
 
 // --------------------------------------------------------------- header
 async function loadStatus() {
@@ -58,9 +102,9 @@ async function loadLeads() {
     el.querySelector(".lead-name").textContent = lead.name;
     el.querySelector(".lead-meta").textContent = `${lead.phone} · ${lead.local_time ?? "?"} local`;
     const chip = el.querySelector(".chip");
-    chip.textContent = lead.callable ? "callable" : "blocked";
+    chip.textContent = lead.callable ? "callable" : "phone blocked";
     chip.className = `chip ${lead.callable ? "ok" : "bad"}`;
-    const failed = lead.compliance.filter((c) => !c.passed).map((c) => c.detail);
+    const failed = lead.compliance.filter((c) => !c.passed && c.enforced !== false).map((c) => c.detail);
     el.querySelector(".lead-reason").textContent = failed.length ? failed.join(" · ") : lead.address;
     el.querySelectorAll("button").forEach((b) => {
       b.addEventListener("click", () => startCall(lead, b.dataset.mode));
@@ -74,11 +118,12 @@ async function loadCalls() {
   const calls = await api("/api/calls");
   $("#calls").innerHTML = calls.length
     ? calls.map((c) => {
-        const cls = { completed: "ok", blocked: "bad", failed: "bad", in_progress: "sun", processing: "info", dialing: "info" }[c.status] || "";
-        const score = c.summary?.score != null ? ` · ${c.summary.score}` : "";
+        const cls = CALL_CHIPS[c.status] || "";
+        const score = c.status === "completed" && c.summary?.score != null ? ` · ${c.summary.score}` : "";
+        const result = c.status === "no_answer" ? c.outcome : c.disposition;
         return `<div class="call-row ${c.id === state.callId ? "active" : ""}" data-id="${c.id}">
-          <span class="who">${esc(c.lead_name)}</span><span class="chip ${cls}">${esc(c.status)}${score}</span>
-          <span class="when">${new Date(c.created_at).toLocaleTimeString()} · ${esc(c.mode)}${c.disposition ? " · " + esc(c.disposition) : ""}</span>
+          <span class="who">${esc(c.lead_name)}</span><span class="chip ${cls}">${esc(words(c.status))}${score}</span>
+          <span class="when">${new Date(c.created_at).toLocaleTimeString()} · ${esc(c.mode)}${result ? " · " + esc(words(result)) : ""}</span>
         </div>`;
       }).join("")
     : `<div class="hint" style="padding:4px 4px">No calls yet.</div>`;
@@ -120,7 +165,10 @@ async function startCall(lead, mode) {
       await connectBrowser(res.call_id);
     } catch (e) {
       $("#call-sub").textContent = `Could not start audio: ${e.message}`;
+      endBrowser();
       setLive(false);
+      // Give the number up now; otherwise the next call waits for the server's timeout.
+      await api(`/api/calls/${res.call_id}/hangup`, { method: "POST" }).catch(() => {});
     }
   }
   loadCalls();
@@ -190,13 +238,23 @@ async function openCall(id, { keepView = false } = {}) {
 
 // --------------------------------------------------------- live events
 function connectEvents() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/events`);
+  const ws = (state.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/events`));
   ws.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.call_id === state.callId) handleEvent(ev);
     if (["call_ended", "postcall_finished", "call_blocked", "call_failed", "call_connected"].includes(ev.kind)) loadCalls();
   };
-  ws.onclose = () => setTimeout(connectEvents, 1500);
+  ws.onclose = () => { state.ws = null; setTimeout(reconnect, 1500); };
+}
+
+async function reconnect() {
+  try {
+    await loadStatus(); // shows the token form if the session has ended
+  } catch {
+    if (!$("#login").open) setTimeout(reconnect, 3000);
+    return;
+  }
+  if (!state.ws) connectEvents();
 }
 
 function addEvent(cls, title, source, body, t) {
@@ -230,7 +288,7 @@ function handleEvent(ev, { replay = false } = {}) {
   switch (ev.kind) {
     case "compliance_check":
       addEvent(d.allowed ? "ok" : "bad", "Compliance gate", "TCPA",
-        `<div class="checks">${d.checks.map((c) => `<span class="chip ${c.passed ? "ok" : "bad"}" title="${esc(c.detail)}">${c.passed ? "✓" : "✗"} ${esc(c.name)}</span>`).join("")}</div>`);
+        `<div class="checks">${d.checks.map((c) => `<span class="chip ${c.passed ? "ok" : c.enforced === false ? "muted" : "bad"}" title="${esc(c.detail)}">${c.passed ? "✓" : c.enforced === false ? "advisory:" : "✗"} ${esc(words(c.name))}</span>`).join("")}</div>`);
       break;
     case "call_blocked":
       addEvent("bad", "Call blocked — never dialed", "", esc(d.reason));
@@ -259,7 +317,7 @@ function handleEvent(ev, { replay = false } = {}) {
       addBubble(d.role, d.text, d.interrupted, d.t);
       break;
     case "latency":
-      state.latencies.push(d.voice_to_voice_ms);
+      state.latencies.push(d.response_start_ms ?? d.voice_to_voice_ms); // older calls use the second name
       renderMetrics();
       break;
     case "tool_started": {
@@ -278,6 +336,29 @@ function handleEvent(ev, { replay = false } = {}) {
       if (d.tool === "end_call" || d.tool === "add_to_dnc" || d.tool === "transfer_to_human") $("#m-dispo").textContent = d.tool === "end_call" ? "…" : d.tool.replace(/_/g, " ");
       break;
     }
+    case "disclosure":
+      addEvent(d.delivered ? "ok" : "bad", d.delivered ? "Disclosure spoken" : "Disclosure interrupted", "", `attempt ${esc(d.attempt)}`, d.t);
+      break;
+    case "recording_started":
+      addEvent("info", "Recording started", "", "after the full disclosure", d.t);
+      break;
+    case "recording_declined":
+      addEvent("info", "Recording declined", "", "stopped, audio deleted", d.t);
+      break;
+    case "opt_out":
+      addEvent("bad", "Opt-out: number suppressed", "", d.phrase ? `heard “${esc(d.phrase)}”` : `from ${esc(d.source)}`, d.t);
+      break;
+    case "voicemail_detected":
+      addEvent("info", "Voicemail detected", "", d.message_left ? "message left" : "hung up without a message", d.t);
+      break;
+    case "transfer_result": {
+      const [cls, title] = TRANSFER_LABELS[d.status] || ["info", `Transfer: ${d.status}`];
+      addEvent(cls, title, "", d.status === "connected" ? "" : "The lead needs a call back.");
+      break;
+    }
+    case "stale_booking":
+      addEvent("bad", "Old booking not cancelled", "", `cancel <code>${esc(d.booking_id)}</code> by hand`, d.t);
+      break;
     case "call_ending":
       addEvent("info", "Hanging up", "", `by ${esc(d.reason)}`, d.t);
       break;
@@ -285,7 +366,7 @@ function handleEvent(ev, { replay = false } = {}) {
       addEvent("ok", "Recording saved", "stereo WAV", `${d.seconds}s · lead left / agent right`, d.t);
       break;
     case "call_ended":
-      addEvent("info", "Call ended", "", `disposition <b>${esc(d.disposition || "–")}</b> · ${d.turns} turns`, d.t);
+      addEvent("info", "Call ended", "", `disposition <b>${esc(words(d.disposition || "–"))}</b> · ${d.turns} turns${d.reason ? ` · ${esc(d.reason)}` : ""}`, d.t);
       $("#m-dispo").textContent = d.disposition || "–";
       if (!replay) { setLive(false); endBrowser(); $("#call-sub").textContent = "Call over — delivering recording…"; }
       break;
@@ -296,11 +377,11 @@ function handleEvent(ev, { replay = false } = {}) {
       const [label, src] = STEP_LABELS[d.step] || [d.step, ""];
       const key = `step:${d.step}`;
       if (d.status === "running") state.pending[key] = addEvent("sun", label, src, "running…");
-      else updateEvent(state.pending[key] || addEvent("", label, src, ""), d.status === "ok" ? "ok" : "bad", esc(d.detail));
+      else updateEvent(state.pending[key] || addEvent("", label, src, ""), stepClass(d.status), esc(d.detail));
       break;
     }
     case "postcall_finished":
-      addEvent(d.ok ? "ok" : "bad", d.ok ? "Delivered" : "Delivery incomplete", "", d.ok ? "Recording, transcript and summary sent." : "Use retry from the result card.");
+      addEvent(d.ok ? "ok" : "bad", d.ok ? "Post-call work finished" : "Delivery incomplete", "", d.ok ? "Each step above shows its result." : "Use retry from the result card.");
       if (!replay) openCall(ev.call_id);
       break;
     case "pipeline_error":
@@ -327,6 +408,8 @@ function renderMetrics() {
   $("#m-turns").textContent = state.turns;
 }
 
+const stepClass = (status) => ({ ok: "ok", skipped: "muted" })[status] || "bad";
+
 function renderResult(call) {
   const s = call.summary;
   const est = call.facts?.solar_estimate;
@@ -340,8 +423,8 @@ function renderResult(call) {
     ["Survey", appt?.spoken ?? "–"],
     ["Timeline", s.timeline],
   ];
-  const delivery = Object.entries(call.delivery || {}).map(([k, v]) => `<span class="chip ${v.status === "ok" ? "ok" : "bad"}" title="${esc(v.detail)}">${v.status === "ok" ? "✓" : "✗"} ${esc(k)}</span>`).join("");
-  const failed = Object.values(call.delivery || {}).some((v) => v.status !== "ok");
+  const delivery = Object.entries(call.delivery || {}).map(([k, v]) => `<span class="chip ${stepClass(v.status)}" title="${esc(v.detail)}">${{ ok: "✓", skipped: "skipped" }[v.status] || "✗"} ${esc(k)}${v.in_doubt ? " (may already be delivered)" : ""}</span>`).join("");
+  const failed = Object.values(call.delivery || {}).some((v) => v.status === "failed");
   const r = $("#result");
   r.innerHTML = `
     <div class="score" style="--p:${s.score};--c:${color}"><span>${s.score}</span></div>
@@ -350,19 +433,35 @@ function renderResult(call) {
       <p>${esc(s.summary)}</p>
       <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
       <div class="delivery">${delivery}${failed ? `<button class="btn" id="retry">Retry failed</button>` : ""}</div>
-      ${call.recording_url ? `<audio controls src="${call.recording_url}"></audio>` : ""}
+      ${call.recording_url ? `<audio controls src="${esc(call.recording_url)}"></audio>` : ""}
     </div>`;
   r.hidden = false;
   $("#m-dispo").textContent = call.disposition || "–";
   const retry = $("#retry");
-  if (retry) retry.onclick = async () => { retry.disabled = true; await api(`/api/calls/${call.id}/retry`, { method: "POST" }); openCall(call.id); };
+  if (retry) retry.onclick = async () => {
+    retry.disabled = true;
+    try {
+      await api(`/api/calls/${call.id}/retry`, { method: "POST" });
+    } catch (e) {
+      $("#call-sub").textContent = e.message;
+    }
+    openCall(call.id);
+  };
 }
 
 // ----------------------------------------------------------------- boot
-(async function boot() {
-  $("#transcript").innerHTML = `<div class="empty">Start a call with a lead. The live transcript shows up here, and every API call appears in the timeline on the right.</div>`;
-  await loadStatus();
-  await Promise.all([loadLeads(), loadCalls()]);
-  connectEvents();
-  setInterval(loadLeads, 30000); // local times / calling windows move
-})();
+$("#transcript").innerHTML = `<div class="empty">Start a call with a lead. The live transcript shows up here, and every API call appears in the timeline on the right.</div>`;
+
+async function start() {
+  try {
+    await loadStatus();
+    await Promise.all([loadLeads(), loadCalls()]);
+  } catch {
+    if (!$("#login").open) setTimeout(start, 3000); // the server is not up yet
+    return;
+  }
+  if (!state.ws) connectEvents();
+  clearInterval(state.refresh);
+  state.refresh = setInterval(() => loadLeads().catch(() => {}), 30000); // local times / calling windows move
+}
+start();
