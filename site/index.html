@@ -8,8 +8,8 @@
 <meta property="og:title" content="Ava makes the call">
 <meta property="og:description" content="An AI sales agent you can talk to in your browser. She finds your roof, runs the solar numbers and hands you the recording.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://tanmayagarwal123.github.io/multiple-api-agent/">
-<meta property="og:image" content="https://tanmayagarwal123.github.io/multiple-api-agent/assets/share.jpg">
+<meta property="og:url" content="https://ava-voice-agent.netlify.app/">
+<meta property="og:image" content="https://ava-voice-agent.netlify.app/assets/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ff3b1f">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ff3b1f'/%3E%3Cpath d='M7 12v8M13 6v20M19 10v12M25 13v6' stroke='%230a0a0a' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -54,7 +54,8 @@
       <div class="sky-head">
         <h2 id="callh">Pick up, it’s Ava</h2>
         <p id="callsub">She’ll ask where you live, then find it from above. Turn your sound on.</p>
-        <button class="button red" id="start">Start the call</button>
+        <div class="acts"><button class="button red" id="start">Start the call</button><button class="button white" id="startLive" hidden>Talk to the real AI</button></div>
+        <p class="cap" id="liveNote" hidden>The real AI needs your microphone, or you can type. Your voice goes to Deepgram and your words to Claude on Amazon Bedrock. Calls last up to six minutes.</p>
       </div>
       <ol class="log" id="log" aria-label="What Ava is doing"></ol>
     </div>
@@ -224,9 +225,9 @@
 <section class="faq" aria-labelledby="faqh">
   <h2 id="faqh">Fair questions</h2>
   <div class="qs">
-    <details name="q" open><summary>Is this page the full agent?</summary><p>It’s a browser edition. Here the conversation follows a script and Ava’s lines are recorded ahead of time with an open voice model, so anyone can try it free. The full agent in the repository uses Claude, Deepgram and Cartesia to hold an open conversation.</p></details>
+    <details name="q" open><summary>Is this page the full agent?</summary><p>It’s a browser edition. “Start the call” follows a script, with Ava’s lines recorded ahead of time, so it always works. When “Talk to the real AI” shows, Claude holds an open conversation with you, using the same instructions, tools and opt-out rules as the full agent. The full agent in the repository also phones people, and runs on its own server with Pipecat.</p></details>
     <details name="q"><summary>Which parts here are live?</summary><p>The address search, the solar estimate and the photo of any address you type come from live public services while you’re on the call. Photos of the three suggested cities are saved with the page. The calendar, the CRM record and the booking are samples, and nothing is sent to anyone.</p></details>
-    <details name="q"><summary>What happens to my address and voice?</summary><p>The place you name goes to OpenStreetMap, and its coordinates go to USGS and NREL. The recording is made in your browser and stays there. If you turn the microphone on, some browsers send speech to their maker to turn it into text.</p></details>
+    <details name="q"><summary>What happens to my address and voice?</summary><p>The place you name goes to OpenStreetMap, and its coordinates go to USGS and NREL. The recording is made in your browser and stays there. If you turn the microphone on in the scripted call, some browsers send speech to their maker to turn it into text. In a call with the real AI, your voice goes to Deepgram and your words to Claude on Amazon Bedrock.</p></details>
     <details name="q"><summary>How is the saving worked out?</summary><p>NREL says how much power one kilowatt of panels makes in a year at that spot. Ava sizes a system to cover your bill at 30 cents a kilowatt-hour, up to 15 kilowatts. It’s an estimate, not a quote.</p></details>
     <details name="q"><summary>Has it called real people?</summary><p>Not yet. The phone calls, voicemail handling and transfers are tested against a stand-in phone network, so there are no real-world results to show. The calling rules are safeguards, not legal advice.</p></details>
     <details name="q"><summary>Why record in two channels?</summary><p>With the lead on the left and the agent on the right, you can study each side alone: who talked more, who interrupted, what was missed.</p></details>

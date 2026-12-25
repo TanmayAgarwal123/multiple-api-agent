@@ -1,4 +1,5 @@
-/* Ava, browser edition. The dialogue is scripted; the address search, aerial photo and solar model are live. */
+/* Ava, browser edition. Two kinds of call: a scripted one, where only the address search, aerial photo and solar model
+   are live, and a real one, where /api/live runs Claude and Deepgram. */
 (() => {
 const $ = (s) => document.getElementById(s), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), usd = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -170,17 +171,90 @@ async function run() {
   throw new End('qualified', ['booked', s.id, 'bye']);
 }
 
-async function startCall() {
+/* ---------- the real AI: one answer goes to /api/live, words and sound come back ---------- */
+const TOOL = { verify_address: ['Finding the address', 'OpenStreetMap'], record_answers: ['Noted your answer', ''], estimate_savings: ['Solar model', 'NREL PVWatts'], check_availability: ['Survey slots', 'Sample calendar'], book_appointment: ['Survey booked', 'Sample calendar'], decline_recording: ['Recording', 'Off'], end_call: ['Ending the call', ''], transfer_to_human: ['Transfer', 'Sample advisor line'], add_to_dnc: ['Do-not-call list', 'Number added'] };
+const plainNote = 'Tap, type or talk. Cut her off any time.';
+function pcm16(chunks, rate) {  // mono wav at 16 kHz
+  const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const k = rate / 16000, m = Math.floor(n / k), b = new DataView(new ArrayBuffer(44 + m * 2)), s = (at, x) => [...x].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+  s(0, 'RIFF'); b.setUint32(4, 36 + m * 2, true); s(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 16000, true); b.setUint32(28, 32000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); s(36, 'data'); b.setUint32(40, m * 2, true);
+  for (let i = 0; i < m; i++) { const a = Math.floor(i * k), z = Math.max(a + 1, Math.floor((i + 1) * k)); let v = 0; for (let j = a; j < z; j++) v += all[j]; b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v / (z - a))) * 32767, true); }
+  return new Blob([b.buffer], { type: 'audio/wav' });
+}
+/* Decides when you start and stop talking. While Ava speaks it takes a louder voice to cut her off. */
+function hearing(onStart, onEnd) {
+  const node = A.ctx.createScriptProcessor(2048, 1, 1), mute = A.ctx.createGain(), sec = 2048 / A.ctx.sampleRate;
+  let pre = [], buf = null, floor = .004, loud = 0, quiet = 0, len = 0; mute.gain.value = 0; C.micSrc.connect(node); node.connect(mute); mute.connect(A.ctx.destination);
+  node.onaudioprocess = (e) => {
+    if (!C.ears) { pre = []; buf = null; loud = 0; return; }
+    const x = new Float32Array(e.inputBuffer.getChannelData(0)); let p = 0; for (const v of x) p += v * v; const rms = Math.sqrt(p / x.length), bar = Math.max(C.talking ? .035 : .01, floor * 3.5);
+    if (!buf) {
+      pre.push(x); if (pre.length * sec > .45) pre.shift(); if (rms < bar) { floor = floor * .95 + rms * .05; loud = 0; return; }
+      loud += sec; if (loud > (C.talking ? .25 : .12)) { buf = pre; pre = []; quiet = 0; len = 0; onStart(); }
+    } else { buf.push(x); len += sec; quiet = rms < bar * .7 ? quiet + sec : 0; if (quiet > .7 || len > 14) { const b = buf; buf = null; loud = 0; onEnd(pcm16(b, A.ctx.sampleRate)); } }
+  };
+  return () => { node.onaudioprocess = null; C.micSrc?.disconnect(node); node.disconnect(); mute.disconnect(); };
+}
+async function runLive() {
+  const F = C.facts; let state0 = '', seenAt = '', t = 0, closeEars = null;
+  /* Sends one answer, plays the reply as it arrives and returns the reason if the call is over. */
+  const turn = async (answer) => {
+    const form = new FormData(), tk = ++C.token; if (state0) form.set('state', state0); if (answer?.text) form.set('text', answer.text); if (answer?.wav) form.set('audio', answer.wav, 'answer.wav');
+    const sent = performance.now(), r = await fetch('/api/live', { method: 'POST', body: form }); if (!r.ok) throw Error((await r.json().catch(() => ({}))).reason || 'The live call isn’t working right now.');
+    let end = null, play = Promise.resolve(), first = 0, rest = '', done = false; const rd = r.body.getReader(), dec = new TextDecoder();
+    const on = (m) => {
+      if (m.type === 'error') throw Error(m.reason);
+      if (m.type === 'heard') { if (m.text) { if (!answer.text) say('You', m.text); $('youLine').textContent = '“' + m.text + '”'; } }
+      if (m.type === 'say') play = play.then(async () => {
+        if (tk !== C.token || !C.live) return; $('avaLine').textContent = m.text; $('avaState').textContent = 'Speaking'; say('Ava', m.text); const entry = C.script.at(-1);
+        C.talking = true; try { if (!m.audio) throw 0; const b = await A.ctx.decodeAudioData(Uint8Array.from(atob(m.audio), (c) => c.charCodeAt(0)).buffer); if (tk === C.token) { first ||= performance.now(); await playBuf(b, A.ava); } } catch { if (tk === C.token) await sleep(900 + m.text.length * 45); }
+        if (tk !== C.token) entry.cut = true; else C.talking = false;
+      });
+      if (m.type === 'tool') {
+        const f = m.facts, [a, b] = TOOL[m.name] || [m.name, '']; log(a, m.ok ? [b, m.ms > 20 ? m.ms + ' ms' : ''].filter(Boolean).join(', ') : 'No luck');
+        if (m.name === 'decline_recording') { try { C.rec?.stop(); } catch {} C.rec = null; C.chunks = []; C.noRec = true; }
+        if (m.name === 'verify_address' && m.ok && f.address.name !== seenAt) { seenAt = f.address.name; $('callsub').textContent = seenAt; aerial(f.address); }
+        if (m.name === 'estimate_savings' && m.ok) log(f.kw + ' kW of panels', usd(f.save) + ' a year', true);
+      }
+      if (m.type === 'done') { done = true; state0 = m.state; end = m.end; const f = m.facts; Object.assign(F, { homeowner: { yes: 'Yes', no: 'No' }[f.homeowner], address: f.address?.name, bill: f.bill, kw: f.kw, save: f.save, live: true, roof: { none: 'No shade', partly: 'Partly shaded', heavily: 'Heavily shaded' }[f.shade], survey: f.survey }); F.ms = m.ms; }
+    };
+    for (;;) { const { value, done: over } = await rd.read(); rest += dec.decode(value || new Uint8Array(), { stream: !over }); const lines = rest.split('\n'); rest = lines.pop(); for (const l of lines) if (l) on(JSON.parse(l)); if (over) break; }
+    if (!done) throw Error('The line dropped.');
+    await play; if (first && answer) log('Reply time', ((first - (answer.at || sent)) / 1000).toFixed(1) + ' s' + (F.ms.claude ? `, Claude ${(F.ms.claude / 1000).toFixed(1)} s` : ''));
+    if (tk === C.token) C.talking = false; return end;
+  };
+  C.t0 = performance.now(); C.timer = setInterval(() => { $('clock').textContent = fmt((performance.now() - C.t0) / 1000); }, 500);
+  $('callsub').textContent = 'You’re connected to the real AI.'; await turn(null); if (!C.live) throw new End('hangup');
+  startRec();  // only after the opening, which says the call is recorded
+  const chips = [chip('Sure, go ahead'), chip('Are you a robot?', null, null, 'robot'), chip('Stop calling me', null, null, 'stop')];
+  const inbox = []; let wake = null; const push = (a) => { showChips(chips.slice(1)); inbox.push(a); wake?.(); };
+  if (micOn) { C.ears = true; closeEars = hearing(() => { hush(); C.talking = false; $('youState').textContent = 'Listening to you'; }, (wav) => { $('youState').textContent = 'The lead, left channel'; push({ wav, at: performance.now() }); }); }
+  C.closeEars = () => { C.ears = false; closeEars?.(); };
+  C.answer = (a) => { hush(); C.talking = false; if (a.text) { say('You', a.text); $('youLine').textContent = '“' + a.text + '”'; } push(a); };
+  showChips(chips); $('avaState').textContent = 'Listening';
+  for (;;) {
+    while (!inbox.length) await new Promise((r) => { wake = r; });
+    const a = inbox.shift(); if (a.hang || !C.live) throw new End('hangup');
+    $('avaState').textContent = 'Thinking'; const end = await turn({ ...a, at: a.at || performance.now() }); if (!C.live) throw new End('hangup');
+    if (end) throw new End(end); if (!inbox.length) $('avaState').textContent = 'Listening';
+  }
+}
+fetch('/api/live').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j?.open) $('startLive').hidden = $('liveNote').hidden = false; }).catch(() => {});
+
+async function startCall(live) {
+  live = live === true;
   if (C.live || C.closing) return; pauseSample(); recAudio.pause();
   try { await audioInit(); } catch {}
   C = { srcs: new Set(), live: true, token: 0, script: [], facts: {}, t0: performance.now(), mic: C.mic, micSrc: C.micSrc };
   $('log').replaceChildren(); $('roof').classList.remove('on'); $('result').hidden = true; $('callh').textContent = 'Ava is calling'; $('callsub').textContent = 'Checking she’s allowed to.'; state('live');
-  $('youLine').textContent = 'Tap, type or talk. Cut her off any time.'; $('avaLine').textContent = 'Ringing'; $('typeForm').hidden = false; $('hang').disabled = false; $('clock').textContent = '0:00';
+  $('youLine').textContent = plainNote; $('avaLine').textContent = 'Ringing'; $('typeForm').hidden = false; $('hang').disabled = false; $('clock').textContent = '0:00';
   ['hello', 'own', 'address', 'looking', 'found', 'foundplain', 'robot'].forEach((i) => clip('a-' + i).catch(() => {})); liveLoop();
-  let end; try { await run(); } catch (e) { if (!(e instanceof End)) { console.error(e); end = new End('hangup'); } else end = e; }
+  C.real = live; $('mic').parentElement.hidden = live; if (live) { $('callsub').textContent = 'Allow your microphone, or type your answers.'; if (!micOn && navigator.mediaDevices) await micToggle(); }
+  let end, why = ''; try { await (live ? runLive() : run()); } catch (e) { if (!(e instanceof End)) { console.error(e); end = new End('hangup'); if (live) why = e.message; } else end = e; }
+  if (live) { C.closeEars?.(); C.answer = null; if (micOn) await micToggle(); $('mic').parentElement.hidden = false; }
   showChips([]); $('hang').disabled = true; $('typeForm').hidden = true; C.closing = true;
-  if (end.kind === 'dnc') log('Do-not-call list', 'Number added', true); if (end.kind === 'human') log('Transfer', 'Sample advisor line', true);
-  if (end.ids) await speak(end.ids); await sleep(250); await finish(end.kind); C.closing = false;
+  if (end.kind === 'dnc' && !live) log('Do-not-call list', 'Number added', true); if (end.kind === 'human' && !live) log('Transfer', 'Sample advisor line', true);
+  if (end.ids) await speak(end.ids); await sleep(250); await finish(end.kind); if (why) $('callsub').textContent = why; C.closing = false;
 }
 function startRec() {
   C.chunks = []; if (!window.MediaRecorder || !A.out) return;
@@ -194,10 +268,10 @@ $('typeForm').onsubmit = (e) => { e.preventDefault(); const v = $('typeIn').valu
 $('hang').onclick = () => { C.live = false; hush(); C.answer?.({ hang: true }); };
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let micOn = false, sr = null;
 if (!SR) { $('mic').hidden = true; $('micNote').textContent = 'Voice answers work in Chrome, Edge and Safari.'; }
-$('mic').onclick = async () => {
+const micToggle = $('mic').onclick = async () => {
   if (micOn) { micOn = false; unlisten(); C.mic?.getTracks().forEach((t) => t.stop()); C.micSrc?.disconnect(); C.mic = null; $('micNote').textContent = 'Off'; }
   else {
-    try { await audioInit(); C.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); C.micSrc = A.ctx.createMediaStreamSource(C.mic); C.micSrc.connect(A.merge, 0, 0); C.micSrc.connect(A.anL); micOn = true; $('micNote').textContent = 'On. Answer when she stops talking.'; if (C.live && C.answer && $('avaState').textContent === 'Listening') listen(); }
+    try { await audioInit(); C.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); C.micSrc = A.ctx.createMediaStreamSource(C.mic); C.micSrc.connect(A.merge, 0, 0); C.micSrc.connect(A.anL); micOn = true; $('micNote').textContent = 'On. Answer when she stops talking.'; if (C.live && !C.real && C.answer && $('avaState').textContent === 'Listening') listen(); }
     catch { $('micNote').textContent = 'The browser blocked the microphone. Tapping and typing still work.'; }
   }
   $('mic').textContent = micOn ? 'Turn the microphone off' : 'Use my microphone'; $('mic').setAttribute('aria-pressed', micOn);
@@ -225,7 +299,7 @@ async function finish(kind) {
   clearInterval(C.timer); const F = C.facts, secs = C.script.length ? (performance.now() - C.t0) / 1000 : 0; C.live = false;
   if (C.rec?.state === 'recording') await new Promise((r) => { C.rec.onstop = r; C.rec.stop(); });
   $('avaState').textContent = 'Call ended'; $('callh').textContent = 'Call ended'; $('callsub').textContent = LABEL[kind] + '. Everything below was made from this call.'; $('youLine').textContent = 'Your recording and record are ready below.';
-  showChips([]); const again = el('button', 'chip', 'Call me again'); again.onclick = startCall; $('chips').append(again); state('done');
+  showChips([]); const again = el('button', 'chip', 'Call me again'); again.onclick = () => startCall(C.real); $('chips').append(again); state('done');
   if (!C.script.length) return;
   let score = { qualified: 70, human: 65, callback: 40, busy: 40, not_qualified: 15, dnc: 0, hangup: 30 }[kind] + (F.survey ? 20 : 0) + (F.bill >= 150 ? 10 : 0); score = Math.min(100, score);
   const next = { qualified: 'Confirm the survey by text the day before', human: 'Advisor picks up the call', callback: 'Try again at a better time', busy: 'Try again at a better time', not_qualified: 'No follow-up needed', dnc: 'Never call this number', hangup: 'Review and follow up' }[kind];
@@ -244,7 +318,7 @@ async function finish(kind) {
     const l = down(0), r = down(b.numberOfChannels > 1 ? 1 : 0), N = 300, pk = (s) => Array.from({ length: N }, (_, i) => { let m = 0; for (let j = Math.floor(i * n / N); j < Math.floor((i + 1) * n / N); j++) m = Math.max(m, Math.abs(s[j])); return Math.min(1, m * 1.2); });
     R = { l: pk(l), a: pk(r), dur: b.duration }; if (recAudio.src) URL.revokeObjectURL(recAudio.src); recAudio.src = $('dlWav').href = URL.createObjectURL(wav(l, r, rate));
     $('recCap').textContent = `${fmt(b.duration)} in stereo. You’re in white on the left channel, Ava’s in red on the right.`; $('recPlay').disabled = $('dlWav').hidden = false; drawRec();
-  } catch { $('recCap').textContent = 'This browser couldn’t save the recording, but the transcript and record are here.'; }
+  } catch { $('recCap').textContent = C.noRec ? 'You asked not to be recorded, so there is no recording.' : 'There’s no recording of this call, but the transcript and record are here.'; }
 }
 const drawRec = () => R && drawPeaks($('recWave'), R.l, R.a, recAudio.currentTime ? recAudio.currentTime / R.dur : -1, '#fff', '#ff3b1f', .35);
 const recTick = () => { drawRec(); if (!recAudio.paused) requestAnimationFrame(recTick); };
@@ -252,7 +326,7 @@ $('recPlay').onclick = () => { if (recAudio.paused) { pauseSample(); recAudio.pl
 recAudio.onplay = () => { $('recPlay').textContent = 'Pause'; recTick(); }; recAudio.onpause = () => { $('recPlay').textContent = 'Play your call'; }; recAudio.onended = () => { recAudio.currentTime = 0; drawRec(); };
 $('recWave').onclick = (e) => { if (!R) return; recAudio.currentTime = e.offsetX / $('recWave').clientWidth * R.dur; recAudio.play(); };
 const toCall = () => $('call').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-$('start').onclick = startCall; $('again').onclick = () => { toCall(); startCall(); };
+$('start').onclick = () => startCall(); $('startLive').onclick = () => startCall(true); $('again').onclick = () => { toCall(); startCall(C.real); };
 document.querySelector('[data-startcall]').onclick = (e) => { e.preventDefault(); toCall(); startCall(); };
 $('ctaForm').onsubmit = (e) => { e.preventDefault(); prefill = $('ctaIn').value.trim() || 'Phoenix, Arizona'; toCall(); startCall(); };
 

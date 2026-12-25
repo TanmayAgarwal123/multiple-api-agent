@@ -31,6 +31,11 @@ const TRANSFER_LABELS = {
   failed: ["bad", "Transfer failed"],
 };
 
+const DELAY_PARTS = {
+  turn_end: "deciding the caller has finished", stt: "Deepgram", claude: "Claude", tools: "tools",
+  first_sentence: "first sentence", voice: "Cartesia", other: "other",
+};
+
 const state = {
   ws: null,
   refresh: null,
@@ -41,6 +46,7 @@ const state = {
   startedAt: null,
   timer: null,
   latencies: [],
+  delayParts: [],
   tools: 0,
   turns: 0,
   pending: {}, // tool/step name -> timeline <li>
@@ -137,7 +143,8 @@ function resetView(title, sub) {
   $("#transcript").innerHTML = "";
   $("#timeline").innerHTML = "";
   $("#result").hidden = true;
-  Object.assign(state, { latencies: [], tools: 0, turns: 0, pending: {} });
+  Object.assign(state, { latencies: [], delayParts: [], tools: 0, turns: 0, pending: {} });
+  renderCost(null);
   renderMetrics();
 }
 
@@ -232,6 +239,7 @@ async function openCall(id, { keepView = false } = {}) {
   if (!keepView) resetView(call.lead?.name ?? "Call", `${call.mode} call · ${call.status}`);
   else { $("#timeline").innerHTML = ""; $("#transcript").innerHTML = ""; }
   for (const ev of call.events) handleEvent(ev, { replay: true });
+  if (call.cost) renderCost(call.cost);
   if (call.summary && Object.keys(call.summary).length) renderResult(call);
   document.querySelectorAll(".call-row").forEach((r) => r.classList.toggle("active", r.dataset.id === id));
 }
@@ -317,8 +325,13 @@ function handleEvent(ev, { replay = false } = {}) {
       addBubble(d.role, d.text, d.interrupted, d.t);
       break;
     case "latency":
-      state.latencies.push(d.response_start_ms ?? d.voice_to_voice_ms); // older calls use the second name
+      // Older calls have other names and a shorter measure: it left out the wait to be sure the caller had finished.
+      state.latencies.push(d.reply_delay_ms ?? d.response_start_ms ?? d.voice_to_voice_ms);
+      if (d.parts) state.delayParts.push(d.parts);
       renderMetrics();
+      break;
+    case "cost":
+      renderCost(d);
       break;
     case "tool_started": {
       state.tools++;
@@ -404,8 +417,23 @@ function addBubble(role, text, interrupted, t) {
 function renderMetrics() {
   const l = state.latencies;
   $("#m-latency").textContent = l.length ? `${Math.round(l.reduce((a, b) => a + b, 0) / l.length)} ms` : "–";
+  const p = state.delayParts;
+  $("#m-latency").title = p.length
+    ? ["From the caller's last sound to Ava's first, on average:", ...Object.entries(DELAY_PARTS)
+        .map(([k, name]) => [name, Math.round(p.reduce((sum, parts) => sum + (parts[k] || 0), 0) / p.length)])
+        .filter(([, ms]) => ms).map(([name, ms]) => `${name}: ${ms} ms`)].join("\n")
+    : "";
   $("#m-tools").textContent = state.tools;
   $("#m-turns").textContent = state.turns;
+}
+
+function renderCost(cost) {
+  const el = $("#m-cost");
+  el.textContent = cost ? `$${cost.total_usd.toFixed(3)}` : "–";
+  el.title = cost
+    ? [...Object.entries(cost.usd).map(([k, v]) => `${k}: $${v.toFixed(4)}`),
+       ...cost.unpriced.map((m) => `${m}: no price known`), `list prices of ${cost.prices_as_of}`].join("\n")
+    : "";
 }
 
 const stepClass = (status) => ({ ok: "ok", skipped: "muted" })[status] || "bad";

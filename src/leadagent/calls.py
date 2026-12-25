@@ -21,7 +21,7 @@ from loguru import logger
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 
-from leadagent import audit, db, optout
+from leadagent import audit, costs, db, optout
 from leadagent.agent.session import CallSession
 from leadagent.audit import AuditKind
 from leadagent.compliance import Check, ComplianceResult, evaluate_lead, normalize_phone
@@ -140,7 +140,7 @@ class CallService:
             return StartResult(call.id, "blocked", result.reason, checks)
 
         if mode != "simulated" and self.converse is None and not self.settings.voice_ready:
-            reason = "voice keys missing: set ANTHROPIC_API_KEY, DEEPGRAM_API_KEY and CARTESIA_API_KEY"
+            reason = "voice keys missing: set AWS_BEARER_TOKEN_BEDROCK (or ANTHROPIC_API_KEY), DEEPGRAM_API_KEY and CARTESIA_API_KEY"
             return await self._start_failed(call.id, reason, checks, "not_configured")
         telephony = self.integrations.telephony
         if mode == "phone" and telephony.mode == "mock":
@@ -451,6 +451,11 @@ class CallService:
         if call.leg_ended_at is None and (status == "completed" or status in TWILIO_UNANSWERED):
             db.update_call(call_id, leg_ended_at=self.clock())
         await self.bus.publish(call_id, "twilio_status", {"status": status, "duration": duration})
+        if status == "completed" and duration.isdigit() and self.integrations.telephony.mode != "mock":
+            # place_call always asks for machine detection. Twilio may repeat this callback.
+            used = {"twilio": {"call_seconds": int(duration), "machine_detections": 1}}
+            if cost := costs.add(call_id, used, once="twilio"):
+                await self.bus.publish(call_id, "cost", costs.event(cost))
         if status in TWILIO_UNANSWERED:
             await self._never_connected(call_id, TWILIO_UNANSWERED[status], f"twilio: {status}", hang_up=False)
         elif status == "completed":  # both are no-ops for a call that ran normally

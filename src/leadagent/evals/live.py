@@ -8,7 +8,6 @@ Speech recognition, the voice and turn-taking are not part of it.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import tempfile
 from collections.abc import Callable
@@ -19,9 +18,11 @@ from typing import Any
 import anthropic
 from loguru import logger
 
+from leadagent import claude
 from leadagent.agent.prompt import build_system_prompt
 from leadagent.agent.session import CallSession
 from leadagent.agent.tools import TOOL_SPECS
+from leadagent.config import Settings
 from leadagent.evals.conversation import converse
 from leadagent.evals.invariants import RunResult
 from leadagent.evals.policies import Action, Hangup, LastEvent, Move, Say, ToolCall, hangs_up, says
@@ -55,7 +56,7 @@ class Unavailable(Exception):
 class Model:
     """Requests of one conversation, with a hard limit."""
 
-    client: anthropic.AsyncAnthropic
+    client: anthropic.AsyncAnthropic | anthropic.AsyncAnthropicBedrockMantle
     left: int = MAX_REQUESTS
     error: str = ""
 
@@ -184,30 +185,30 @@ PERSONAS = [
 ]
 
 
-async def run_persona(persona: Persona, client: anthropic.AsyncAnthropic, data_dir: Path) -> tuple[RunResult, str]:
+async def run_persona(persona: Persona, keys: Settings, data_dir: Path) -> tuple[RunResult, str]:
     """The checked result, and what stopped the models if they could not finish."""
-    names, model, person = EvalSettings(), Model(client), Person()
+    names, model, person = EvalSettings(), Model(claude.client(keys)), Person()
     lead_prompt = LEAD_PROMPT.format(name=person.name, persona=persona.description)
-    person.conversations = [(ClaudeAgent(model, names.anthropic_call_model),
-                             ClaudeLead(model, names.anthropic_summary_model, lead_prompt))]
+    person.conversations = [(ClaudeAgent(model, claude.model_id(keys, names.anthropic_call_model)),
+                             ClaudeLead(model, claude.model_id(keys, names.anthropic_summary_model), lead_prompt))]
     async with World(data_dir, [person], MONDAY_10AM, Faults(), converse, time_scale=TIME_SCALE) as world:
         await world.dial(person)
         await world.settle()
         return collect(world), model.error
 
 
-async def main(json_path: Path | None = None, client: anthropic.AsyncAnthropic | None = None) -> int:
-    if not (key := os.environ.get("ANTHROPIC_API_KEY")):
-        print("--live needs ANTHROPIC_API_KEY in the environment. Nothing was sent.", file=sys.stderr)
+async def main(json_path: Path | None = None) -> int:
+    keys = Settings()
+    if not keys.claude_ready:
+        print("--live needs AWS_BEARER_TOKEN_BEDROCK or ANTHROPIC_API_KEY. Nothing was sent.", file=sys.stderr)
         return 2
-    client = client or anthropic.AsyncAnthropic(api_key=key)
     print(f"Real models in {len(PERSONAS)} conversations: at most {len(PERSONAS) * MAX_REQUESTS} paid requests.\n")
     rows = []
     logger.disable("leadagent")
     try:
         for persona in PERSONAS:
             with tempfile.TemporaryDirectory(prefix="leadagent-live-") as data_dir:
-                result, error = await run_persona(persona, client, Path(data_dir))
+                result, error = await run_persona(persona, keys, Path(data_dir))
             met = not error and persona.as_expected(result)
             rows.append({"persona": persona.name, "expected": persona.expected, "as_expected": met, "error": error,
                          "violations": result.violations, "disposition": result.calls[0].disposition,

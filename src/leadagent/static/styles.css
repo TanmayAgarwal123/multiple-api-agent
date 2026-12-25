@@ -139,7 +139,7 @@ button { font: inherit; }
 .call-actions { display: flex; align-items: center; gap: 10px; }
 .timer { font: 500 16px var(--mono); color: var(--dim); }
 .timer.running { color: var(--ok); }
-.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0 18px 12px; }
+.metrics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 0 18px 12px; }
 .metric { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .metric .label { display: block; font-size: 11px; color: var(--dim); }
 .metric .value { font: 600 16px var(--mono); }

@@ -15,9 +15,13 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
+from pipecat.metrics.metrics import LLMTokenUsage
 from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
 from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
 from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
@@ -46,7 +50,9 @@ class DummyWebSocket:
         raise RuntimeError("not used")
 
 
-async def test_pipeline_builds_and_registers_handlers(session, monkeypatch):
+@pytest.mark.parametrize("model", ["nova-3", "flux-general-en-v1.5"])
+async def test_pipeline_builds_and_registers_handlers(session, monkeypatch, model):
+    session.settings.deepgram_model = model
     session.settings.anthropic_api_key = "x"
     session.settings.deepgram_api_key = "x"
     session.settings.cartesia_api_key = "x"
@@ -115,7 +121,26 @@ class FakeStt(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+class FakeFlux(DeepgramFluxSTTService):
+    """The real Flux client and its turn-taking, minus the network: a test sends the messages Deepgram would."""
+
+    async def _connect(self):
+        FakeFlux.live = self
+
+    async def _disconnect(self):
+        pass
+
+    def _transport_is_active(self):
+        return False
+
+    async def hears(self, event, text=""):
+        await self._handle_message({"type": "TurnInfo", "event": event, "transcript": text})
+
+
 class FakeLlm(FakeStt):
+    def can_generate_metrics(self):
+        return True
+
     requests = 0
 
     async def process_frame(self, frame, direction):
@@ -124,6 +149,7 @@ class FakeLlm(FakeStt):
             return
         await FrameProcessor.process_frame(self, frame, direction)
         FakeLlm.requests += 1
+        await self.start_llm_usage_metrics(LLMTokenUsage(prompt_tokens=100, completion_tokens=10, total_tokens=110))
         for out in (LLMFullResponseStartFrame(), LLMTextFrame("Do you own the home?"), LLMFullResponseEndFrame()):
             await self.push_frame(out)
 
@@ -136,7 +162,11 @@ class FakeTts(TTSService):
     def __init__(self):
         super().__init__(push_start_frame=True, push_stop_frames=True, stop_frame_timeout_s=0.05, sample_rate=RATE)
 
+    def can_generate_metrics(self):
+        return True
+
     async def run_tts(self, text, context_id):
+        await self.start_tts_usage_metrics(text)
         yield TTSAudioRawFrame(speech(text), RATE, 1, context_id=context_id)
 
 
@@ -161,6 +191,11 @@ class LiveCall:
         await self.transport._call_event_handler("on_client_connected", None)
 
     async def says(self, text):
+        if self.session.settings.deepgram_model != "nova-3":
+            await FakeFlux.live.hears("StartOfTurn")
+            await FakeFlux.live.hears("Update", text)
+            await FakeFlux.live.hears("EndOfTurn", text)
+            return
         await self.transport.input().push_frame(TranscriptionFrame(text, "", "", finalized=True))
 
     async def presses(self, key):
@@ -195,10 +230,18 @@ def entries(kind=None):
     return [e for e in rows if kind in (None, e.kind)]
 
 
-@pytest.fixture
-async def call(session, monkeypatch):
+def events(kind):
+    with db.session_scope() as s:
+        return [e.data for e in s.exec(db.select(db.Event).where(db.Event.kind == kind))]
+
+
+@pytest.fixture(params=["nova-3", "flux-general-en-v1.5"])
+async def call(session, monkeypatch, request):
+    """Every promise below has to hold with either way of deciding when the caller has finished."""
+    session.settings.deepgram_model = request.param
     FakeLlm.requests = 0
     monkeypatch.setattr(bot, "DeepgramSTTService", FakeStt)
+    monkeypatch.setattr(bot, "DeepgramFluxSTTService", FakeFlux)
     monkeypatch.setattr(bot, "AnthropicLLMService", FakeLlm)
     monkeypatch.setattr(bot, "CartesiaTTSService", fake_tts_service)
 
@@ -208,7 +251,8 @@ async def call(session, monkeypatch):
             stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.05)],
         ), user_turn_stop_timeout=0.2, **kwargs)
 
-    monkeypatch.setattr(bot, "LLMUserAggregatorParams", params)
+    if request.param == "nova-3":
+        monkeypatch.setattr(bot, "LLMUserAggregatorParams", params)
     live = LiveCall(session)
     await live.connect()
     yield live
@@ -318,6 +362,36 @@ async def test_declining_deletes_the_recording(call, session):
     await service.finish(session, result)
     row = db.get_call("call1")
     assert (row.status, row.recording_path) == (db.CallStatus.COMPLETED, "") and not path.exists()
+
+
+async def test_the_call_logs_its_reply_delay_and_its_cost(call, session):
+    await call.until(lambda: "recording_started" in kinds())
+    await call.talks(2)
+    await asyncio.sleep(0.6)  # sooner than this Pipecat counts the reply as part of the same speech
+    lead_audio = call.transport.input()
+    flux = session.settings.deepgram_model != "nova-3"
+    if flux:
+        await FakeFlux.live.hears("StartOfTurn")
+        await asyncio.sleep(0.05)
+    await lead_audio.push_frame(VADUserStartedSpeakingFrame(start_secs=0.2))
+    await lead_audio.push_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    if flux:
+        await FakeFlux.live.hears("EndOfTurn", "Sure, go ahead")
+    else:  # these tests start the turn at the transcript, after the silence, so only the total is known
+        await call.says("Sure, go ahead")
+    await call.until(lambda: events("latency"))
+    [delay] = events("latency")  # the greeting is not a reply
+    assert delay["reply_delay_ms"] >= 200 and bool(delay["parts"]) == flux
+    if flux:
+        assert delay["parts"]["turn_end"] >= 200
+        assert abs(sum(delay["parts"].values()) - delay["reply_delay_ms"]) <= len(delay["parts"])
+    await call.hangs_up()
+
+    used = db.get_call("call1").cost["usage"]
+    assert used["deepgram"] == {session.settings.deepgram_model: pytest.approx(2, abs=0.05)}
+    assert used["twilio"] == {"stream_seconds": pytest.approx(2, abs=0.05)}
+    assert [t["input"] for t in used["claude"].values()] == [100]
+    assert used["cartesia"]["characters"] >= len(opening_text(session.settings, session.lead))
 
 
 async def test_declining_before_the_disclosure_ends_prevents_recording(call, session):

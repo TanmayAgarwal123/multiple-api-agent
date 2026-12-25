@@ -3,7 +3,8 @@
     transport.in -> keypad -> Deepgram STT -> user ctx -> gate -> Claude (tools) -> gate -> Cartesia TTS
                  -> transport.out -> recorder -> assistant ctx
 
-Silero VAD drives turn-taking and barge-in (the lead can interrupt Ava).
+Turn-taking and barge-in (the lead can interrupt Ava): Silero VAD and a local turn model with Nova-3; Deepgram
+itself with a Flux model (DEEPGRAM_MODEL).
 The opening is fixed text. The gates keep the model silent until it has been said, and again after an opt-out.
 The recorder starts only once the whole disclosure was played. Stereo WAV: left = lead, right = agent.
 """
@@ -11,7 +12,6 @@ The recorder starts only once the whole disclosure was played. Stereo WAV: left 
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from loguru import logger
 from pipecat.audio.dtmf.types import KeypadEntry
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import EndWorkerFrame, Frame, InputDTMFFrame, LLMContextFrame, TTSSpeakFrame
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -30,15 +31,20 @@ from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
 from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.stt_service import STTService
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.workers.runner import WorkerRunner
 
+from leadagent import claude, costs
 from leadagent.agent.disclosure import GOODBYE, Disclosure
+from leadagent.agent.metrics import UsageObserver, reply_delay
 from leadagent.agent.prompt import build_system_prompt
 from leadagent.agent.recording import CallRecorder, WavWriter
 from leadagent.agent.session import CallSession
 from leadagent.agent.tools import build_tools
+from leadagent.config import Settings
 
 CHUNK_SECONDS = 5  # audio held in memory between writes; a crash loses at most this much
 HARD_STOP_S = 9.0  # after an opt-out the call is over within this time even if the goodbye never plays
@@ -75,6 +81,18 @@ class ModelGate(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
+KEYTERMS = ["SunPeak", "solar"]
+
+
+def build_stt(s: Settings) -> STTService:
+    """Flux recommends its own turn-taking to the rest of the pipeline, which then uses it."""
+    if s.deepgram_model.startswith("flux"):
+        return DeepgramFluxSTTService(api_key=s.deepgram_api_key, settings=DeepgramFluxSTTService.Settings(
+            model=s.deepgram_model, keyterm=KEYTERMS, numerals=True))
+    return DeepgramSTTService(api_key=s.deepgram_api_key, settings=DeepgramSTTService.Settings(
+        model=s.deepgram_model, language="en-US", smart_format=True, keyterm=KEYTERMS))
+
+
 async def run_call(transport: BaseTransport, session: CallSession, *, telephony: bool) -> Path | None:
     """Run the conversation until hang-up. Returns the recording path, if any audio."""
     s = session.settings
@@ -83,16 +101,12 @@ async def run_call(transport: BaseTransport, session: CallSession, *, telephony:
     write_order = asyncio.Lock()
     hard_stops: set[asyncio.Task[None]] = set()
 
-    stt = DeepgramSTTService(
-        api_key=s.deepgram_api_key,
-        settings=DeepgramSTTService.Settings(
-            model="nova-3", language="en-US", smart_format=True, keyterm=["SunPeak", "solar"]
-        ),
-    )
+    stt = build_stt(s)
     llm = AnthropicLLMService(
-        api_key=s.anthropic_api_key,
+        api_key="",  # unused: the client has the key
+        client=claude.client(s),
         settings=AnthropicLLMService.Settings(
-            model=s.anthropic_call_model,
+            model=claude.model_id(s, s.anthropic_call_model),
             system_instruction=build_system_prompt(session),
             max_tokens=1024,  # thinking counts too; the prompt keeps replies short
             enable_prompt_caching=True,
@@ -120,10 +134,13 @@ async def run_call(transport: BaseTransport, session: CallSession, *, telephony:
         transport.input(), KeypadOptOut(pressed_nine), stt, user_agg, ModelGate(model_may_talk), llm,
         ModelGate(model_may_talk), tts, transport.output(), recorder, assistant_agg,
     ])
+    used, delays = UsageObserver(s.deepgram_model), UserBotLatencyObserver()
     worker = PipelineWorker(
         pipeline,
         # Interruptions (barge-in) are on by default in Pipecat 1.x.
-        params=PipelineParams(audio_in_sample_rate=rate, audio_out_sample_rate=rate, enable_metrics=True),
+        params=PipelineParams(audio_in_sample_rate=rate, audio_out_sample_rate=rate, enable_metrics=True,
+                              enable_usage_metrics=True),
+        observers=[used, delays],
     )
     runner = WorkerRunner(handle_sigint=False)
 
@@ -172,7 +189,16 @@ async def run_call(transport: BaseTransport, session: CallSession, *, telephony:
     session.end_call = end_call
 
     # --- transcript + latency events -----------------------------------------
-    turn_timer: dict[str, float] = {}
+    totals: list[float] = []  # of the reply whose breakdown comes next; a greeting has none
+
+    @delays.event_handler("on_latency_measured")
+    async def _on_reply(observer, seconds):
+        totals.append(seconds)
+
+    @delays.event_handler("on_latency_breakdown")
+    async def _on_reply_parts(observer, breakdown):
+        if totals:
+            await session.emit("latency", **reply_delay(totals.pop(), breakdown))
 
     @user_agg.event_handler("on_user_turn_started")
     async def _on_user_started(aggregator, strategy):
@@ -180,16 +206,9 @@ async def run_call(transport: BaseTransport, session: CallSession, *, telephony:
 
     @user_agg.event_handler("on_user_turn_stopped")
     async def _on_user_turn(aggregator, strategy, message):
-        turn_timer["user_stopped"] = time.perf_counter()  # end-of-turn detection has already run by now
         await session.add_transcript("lead", message.content or "")
         if not session.opted_out:
             await disclosure.lead_stopped()
-
-    @assistant_agg.event_handler("on_assistant_turn_started")
-    async def _on_assistant_started(aggregator, *args):
-        started = turn_timer.pop("user_stopped", None)
-        if started is not None:
-            await session.emit("latency", response_start_ms=round((time.perf_counter() - started) * 1000))
 
     @assistant_agg.event_handler("on_assistant_turn_stopped")
     async def _on_assistant_turn(aggregator, message):
@@ -223,6 +242,7 @@ async def run_call(transport: BaseTransport, session: CallSession, *, telephony:
         for task in hard_stops:
             task.cancel()
         await session.settle()
+        costs.add(session.call_id, used.usage(telephony=telephony))
         path = await asyncio.to_thread(recording.finish)
     if path is not None:
         await session.emit("recording_saved", path=str(path), seconds=round(recording.writer.seconds, 1))

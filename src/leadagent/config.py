@@ -59,10 +59,14 @@ class Settings(BaseSettings):
     max_concurrent_calls: int = 2
 
     # --- Voice pipeline (required for real conversations) ---------------------
-    anthropic_api_key: str = ""
+    aws_bearer_token_bedrock: str = ""  # a Bedrock API key; Claude then runs on Amazon Bedrock
+    bedrock_region: str = Field(default="us-east-1", pattern=r"^[a-z]{2}(-[a-z]+)+-\d$")  # becomes part of the address
+    anthropic_api_key: str = ""  # used only without a Bedrock key
     anthropic_call_model: str = "claude-haiku-5-5"
     anthropic_summary_model: str = "claude-sonnet-5-5"
     deepgram_api_key: str = ""
+    # nova-3, or a Flux model such as flux-general-en-v1.5, which also decides when the caller has finished.
+    deepgram_model: str = Field(default="nova-3", pattern=r"^(nova-3|flux-general-en(-v\d+\.\d+)?)$")
     cartesia_api_key: str = ""
     cartesia_voice_id: str = "f786b574-daa5-4673-aa0c-cbe3e8534c02"
 
@@ -121,8 +125,12 @@ class Settings(BaseSettings):
         return self.voicemail_policy == "message" and bool(complete)
 
     @property
+    def claude_ready(self) -> bool:
+        return bool(self.aws_bearer_token_bedrock or self.anthropic_api_key)
+
+    @property
     def voice_ready(self) -> bool:
-        return bool(self.anthropic_api_key and self.deepgram_api_key and self.cartesia_api_key)
+        return bool(self.claude_ready and self.deepgram_api_key and self.cartesia_api_key)
 
     @property
     def public_ws_url(self) -> str:

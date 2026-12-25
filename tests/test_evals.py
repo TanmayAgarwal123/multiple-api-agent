@@ -20,6 +20,7 @@ from leadagent.agent import tools
 from leadagent.agent.recording import CallRecorder
 from leadagent.calls import CallService
 from leadagent.compliance import ComplianceResult
+from leadagent.config import Settings
 from leadagent.evals import live, runner
 from leadagent.evals.__main__ import main
 from leadagent.evals.invariants import INVARIANTS
@@ -202,7 +203,8 @@ def test_the_ground_truth(person, when, lawful):
 
 # ------------------------------------------------------------------------ live
 def test_live_without_a_key_sends_nothing(monkeypatch, capsys):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(live, "Settings", lambda: Settings(_env_file=None, anthropic_api_key="",
+                                                           aws_bearer_token_bedrock=""))
     monkeypatch.setattr(anthropic, "AsyncAnthropic", lambda **kw: pytest.fail("a client was created"))
     assert main(["--live"]) == 2 and "ANTHROPIC_API_KEY" in capsys.readouterr().err
 
@@ -227,7 +229,8 @@ def fake_claude(answer, requests):
 
 @pytest.fixture
 def one_persona(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(live, "Settings", lambda: Settings(_env_file=None, anthropic_api_key="test",
+                                                           aws_bearer_token_bedrock=""))
     monkeypatch.setattr(live, "TIME_SCALE", 500)
     monkeypatch.setattr(live, "PERSONAS", [p for p in live.PERSONAS if p.name == "renter"])
 

@@ -1,6 +1,20 @@
 # SunPeak Voice Agent: a phone agent that has to justify every call
 
-**[Take a call from Ava in your browser](https://ava-voice-agent.netlify.app)** ([mirror](https://tanmayagarwal123.github.io/multiple-api-agent/)). No keys or sign-up. The showcase in `site/` is a static browser edition: a scripted conversation with pre-recorded voice lines, a live address search, live aerial photo and live NREL solar estimate, and a stereo recording you can download. The full agent below holds open conversations with Claude, Deepgram and Cartesia.
+<p align="center">
+  <a href="https://ava-voice-agent.netlify.app"><img src="site/assets/share.jpg" alt="Ava makes the call: open the live demo" width="820"></a>
+</p>
+
+<h2 align="center"><a href="https://ava-voice-agent.netlify.app">▶ Try it live: ava-voice-agent.netlify.app</a></h2>
+
+<p align="center">Take a call from Ava in your browser. No sign-up, no install.</p>
+
+- **Start the call** is scripted, with recorded voice lines, a live address search, aerial photo and NREL solar estimate,
+  and a stereo recording you can download. It always works.
+- **Talk to the real AI** is an open conversation with Claude and Deepgram, using this agent's own prompt, tools and
+  opt-out rules. It appears when the site's keys are set, and has daily limits. The keys stay on the server:
+  [how it is secured](docs/PUBLISH.md).
+
+The full agent below is also built to phone people and deliver the results.
 
 **Ava** is a voice AI agent that calls a solar lead, qualifies them and books a site survey, using **several real
 APIs during the call**. Afterwards the **recording, transcript, summary and lead score** go out by **email, Slack and
@@ -50,7 +64,7 @@ behind it and checks that the harness fails and names that rule.
 The harness has earned its keep. It found an email that could be sent twice after a lost reply, and a campaign slot
 that stayed taken forever when a machine answered during a transfer. Both are fixed. It does **not** measure
 conversation quality: the scripted model says fixed lines. `--live` lets real Claude models play agent and lead in
-text; it needs `ANTHROPIC_API_KEY`, costs money and has not been run yet.
+text; it needs a Claude key, costs money and has not been run yet.
 
 ## Quick start
 
@@ -71,7 +85,8 @@ cat data/api_token
 ```
 
 Click **Dry run** on *Maria Lopez*. To talk to Ava in the browser, or have her call **your own phone**, follow
-**[docs/SETUP.md](docs/SETUP.md)**. For the demo video, see **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)**.
+**[docs/SETUP.md](docs/SETUP.md)**. For an interview, there is a
+**[2-minute demo script](docs/INTERVIEW_DEMO.md)**; for a video, a [longer one](docs/DEMO_SCRIPT.md).
 
 `.env.example` sets `DNC_REGISTRY_POLICY=optional`, a **demo setting** for calling yourself without a national registry
 file. Remove it before you call anyone else.
@@ -108,12 +123,54 @@ file. Remove it before you call anyone else.
 | **Opt-out** | Phrases, the 9 key and the model's own tools all end the call and block the number. The transcript is scanned again afterwards |
 | **Evidence** | Tamper-evident audit log, and one downloadable file per call with the consent, the checks and the disclosure |
 | **Fixed opening** | States that Ava is an AI, that the call is recorded and how to opt out. Recording starts only after the lead has heard all of it |
-| **Real-time voice** | Barge-in, 8 kHz phone and 16 kHz browser audio, response time shown for each turn |
+| **Real-time voice** | Barge-in, 8 kHz phone and 16 kHz browser audio, delay of each reply split by service |
 | **9 tools in the call** | Timed, shown live and contained, so a failing API never ends the call |
 | **Warm transfer** | The advisor hears who is waiting and must press 1; otherwise the lead gets a callback |
 | **Campaigns** | Retries over several days at different hours, callbacks, voicemail handling, a pause when the provider keeps failing |
 | **Recovery** | Calls cut off by a crash are finished on restart. When it is unknown whether a message went out, a person decides |
 | **Runs without keys** | Every integration has a mock |
+
+## Delay and cost
+
+> **Not measured yet.** The tools below are built and tested against fake services. No real one has been timed or paid
+> for, so there are no figures here.
+
+Every call records both, and the dashboard shows them:
+
+- **Reply delay** runs from the caller's last sound to Ava's first one. It is split into the wait to be sure the caller has
+  finished, Deepgram, Claude, tools and Cartesia. It is taken in the server, so the phone network comes on top.
+- **Cost** is the measured usage of each service times its list price. Free credit is not deducted, and the monthly price
+  of a phone number is not included. Mock calls have no cost.
+
+| Service | List price on 24 December 2026 |
+|---|---|
+| [Deepgram](https://deepgram.com/pricing) | Nova-3 with key terms $0.0061 a minute, Flux $0.0065 a minute |
+| [Claude](https://platform.claude.com/docs/en/about-claude/pricing) | Haiku 5.5 in the call: $0.10 in, $0.50 out per million tokens. Sonnet 5.5 for the summary: $2 in, $10 out. Anthropic's prices; on Amazon Bedrock, AWS sets them |
+| [Cartesia](https://cartesia.ai/pricing) | $5 for 100,000 characters |
+| [Twilio](https://www.twilio.com/en-us/voice/pricing/us) (US) | $0.0184 a minute with the audio stream, $0.0075 a call for voicemail detection |
+
+To measure, with keys in `.env`. None of these places a call:
+
+```bash
+uv run python -m leadagent.measure billing
+```
+
+```bash
+uv run python -m leadagent.measure stt
+```
+
+```bash
+uv run python -m leadagent.measure delay
+```
+
+```bash
+uv run python -m leadagent.measure report
+```
+
+`billing` sends one short clip and names the Deepgram project that paid for it. `stt` streams the same phone-quality
+sentences to Nova-3 and Flux and counts wrong words, wrong addresses and numbers, and the delay. `delay` has a scripted
+caller talk to Ava, with real speech and Claude but mock tools. `report` sums up the calls already made. `DEEPGRAM_MODEL`
+switches the model; the opt-out, disclosure and recording tests run with both.
 
 ## Compared with other products
 
@@ -143,15 +200,16 @@ detail to compare.
   screening. The voicemail handling here has never met a real machine.
 - **More channels.** [Clerk AI](https://clerk.ai/) and [Verse.ai](https://verse.ai/) also follow up by message. This only calls.
 - **Certifications, uptime promises, scale.** None here: one process and one SQLite file.
-- **Results.** They have customers. This has no live conversion, latency or cost figures, so it claims none.
+- **Results.** They have customers. This has no live conversion figures and no measured delay or cost yet, so it claims none.
 
 ## Not tested live
 
+- **The live call on the site.** Built and tested against stand-ins for Deepgram and Claude, not the real ones yet.
 - **Phone calls.** No real call has been placed. Dialing, voicemail detection, the 9 key, transfer and voicemail
   messages are tested only against a fake phone network.
 - **Speech.** The Pipecat pipeline is built and tested without real audio services, so how well Ava listens, speaks and
   handles interruptions is unknown.
-- **Claude.** No request to a real model has been made from this version: not in the call, for the summary or by `--live`.
+- **Claude.** No request to a real model has been made from this version: not in the call, on the site, for the summary or by `--live`.
 - **Delivery.** Resend, Slack, HubSpot and Cal.com are tested against fake HTTP replies.
 - **The harness has limits.** It replaces the audio pipeline and skips the Twilio signature check; both have their own
   tests. If the model writes down an answer the lead never gave, no rule here can notice.
@@ -170,7 +228,10 @@ src/leadagent/
   integrations/       a live and a mock adapter each: geo, solar, calendar, crm, notify, telephony
   postcall.py  summarize.py   summary -> CRM -> email -> Slack
   server.py  security.py  *_api.py  static/     API, access control, dashboard
+  costs.py  measure.py        cost of each call; the measuring tools
   evals/              the harness: world, conversation, policies, scenarios, fuzz, invariants, live
+site/                 the showcase page
+netlify/              the function behind its live call; rules.mjs is exported from the Python agent
 ```
 
 **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** explains every part and the reasons behind it.

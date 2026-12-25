@@ -43,8 +43,10 @@ async def summarize(
     lead: dict[str, Any],
     facts: dict[str, Any],
     disposition: str,
+    usage: dict[str, Any] | None = None,
 ) -> CallSummary:
-    summary = await _summarize(settings, transcript, lead, facts, disposition)
+    """`usage`, if given, receives the tokens the request used, in the shape costs.add takes."""
+    summary = await _summarize(settings, transcript, lead, facts, disposition, {} if usage is None else usage)
     return apply_facts(summary, facts, disposition) if transcript else summary
 
 
@@ -88,6 +90,7 @@ async def _summarize(
     lead: dict[str, Any],
     facts: dict[str, Any],
     disposition: str,
+    usage: dict[str, Any],
 ) -> CallSummary:
     if not transcript:
         return CallSummary(
@@ -95,12 +98,12 @@ async def _summarize(
             qualified=False, score=0, homeowner="unknown",
             next_action="Retry the call later in the lead's calling window.", source="rules",
         )
-    if not settings.anthropic_api_key or settings.force_mocks:
+    if not settings.claude_ready or settings.force_mocks:
         return rule_based_summary(transcript, facts, disposition)
 
-    from anthropic import AsyncAnthropic
+    from leadagent import claude
 
-    client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+    client, model = claude.client(settings), claude.model_id(settings, settings.anthropic_summary_model)
     prompt = (
         f"Lead: {lead}\nDisposition chosen by the agent: {disposition}\n"
         f"Facts from tools (address check, solar estimate, booking): {facts}\n\n"
@@ -110,12 +113,16 @@ async def _summarize(
     )
     try:
         resp = await client.messages.parse(
-            model=settings.anthropic_summary_model,
+            model=model,
             max_tokens=8000,  # includes thinking
             output_config={"effort": "low"},
             output_format=ModelSummary,
             messages=[{"role": "user", "content": prompt}],
         )
+        u = resp.usage
+        usage["claude"] = {model: {
+            "input": u.input_tokens, "output": u.output_tokens,
+            "cache_read": u.cache_read_input_tokens or 0, "cache_write": u.cache_creation_input_tokens or 0}}
         if resp.stop_reason != "end_turn" or resp.parsed_output is None:
             raise RuntimeError(f"no usable answer: {resp.stop_reason}")
         text = next(b.text for b in resp.content if b.type == "text")

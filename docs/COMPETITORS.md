@@ -42,7 +42,7 @@ Vapi's pre-dial webhook does let a customer build a similar gate. The difference
 - **Voicemail and call screening.** LiveKit, Vapi, Decagon and Dograh handle both. Here, voicemail detection is new and has never run on a live call.
 - **Follow-up channels.** Clerk AI, Verse.ai, Regal and Thoughtly follow up by text and email. This project only calls.
 - **Certifications.** SOC 2, HIPAA agreements, uptime promises and support need a company behind them.
-- **Real results.** This project has no live-call conversion, latency or cost-per-minute figures, so it claims none.
+- **Real results.** This project has no live-call conversion figures and no measured delay or cost yet, so it claims none.
 - **Community.** Dograh has about 6,450 GitHub stars and a far larger feature set.
 
 ## Voice-agent platforms

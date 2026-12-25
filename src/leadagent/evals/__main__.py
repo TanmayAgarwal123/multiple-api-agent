@@ -59,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--events", action="store_true", help="print every event of every run")
     parser.add_argument("--jobs", type=int, default=0, metavar="N", help="worker processes for the random runs")
     parser.add_argument("--live", action="store_true",
-                        help="real Claude models play agent and lead instead (needs ANTHROPIC_API_KEY, costs money)")
+                        help="real Claude models play agent and lead instead (needs a Claude key, costs money)")
     return parser
 
 

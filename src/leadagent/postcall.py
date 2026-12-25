@@ -21,7 +21,7 @@ from weakref import WeakValueDictionary
 import httpx
 from loguru import logger
 
-from leadagent import db
+from leadagent import costs, db
 from leadagent.config import Settings
 from leadagent.db import CallOutcome, CallStatus, Clock, utcnow
 from leadagent.events import EventBus
@@ -126,7 +126,9 @@ async def _process(
 
     async def do_summary() -> str:
         nonlocal summary
-        summary = await summarize(settings, transcript, lead_d, call.facts, call.disposition)
+        usage: dict[str, Any] = {}
+        summary = await summarize(settings, transcript, lead_d, call.facts, call.disposition, usage)
+        costs.add(call_id, usage)
         db.update_call(call_id, summary=summary.model_dump())
         return f"score {summary.score} via {summary.source}"
 
@@ -164,6 +166,8 @@ async def _process(
     ok = all((delivery.get(n) or {}).get("status") in ("ok", "skipped") for n in STEPS)
     final = CallStatus.NO_ANSWER if unanswered else CallStatus.COMPLETED
     db.update_call(call_id, status=final if ok else CallStatus.FAILED)
+    if cost := db.get_call(call_id).cost:
+        await bus.publish(call_id, "cost", costs.event(cost))
     await bus.publish(call_id, "postcall_finished", {"ok": ok})
     return delivery
 

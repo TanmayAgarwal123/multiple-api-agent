@@ -72,9 +72,9 @@ Say your lines naturally. Ava's lines will vary a little; these are what to expe
 | 9 | Offers two survey slots | "The second one works." | **Cal.com** slots, then the booking |
 | 10 | Confirms the time, says goodbye, hangs up | (let her hang up) | "End call", recording saved |
 
-While she's talking, point at the **Response start** metric:
-> "That's the time from the detected end of my turn to the start of her reply, measured on every turn. What I hear
-> on the phone is a bit longer, because detecting the end of a turn and the network come on top."
+While she's talking, point at the **Reply delay** metric:
+> "That's the time from my last word to her first one, measured on every turn and split by service. What I hear on the
+> phone is a bit longer, because the network comes on top."
 
 ## Scene 5: Delivery (3:10 to 3:50)
 

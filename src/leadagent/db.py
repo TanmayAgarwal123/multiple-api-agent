@@ -93,6 +93,7 @@ class Call(SQLModel, table=True):
     facts: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     summary: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     delivery: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    cost: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # see costs.py; None: nothing paid for
 
 
 class Event(SQLModel, table=True):

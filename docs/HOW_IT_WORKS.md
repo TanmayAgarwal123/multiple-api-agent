@@ -44,7 +44,8 @@ The alternative is a **speech-to-speech** model (audio in, audio out, one model)
 - **Prompt caching** (`enable_prompt_caching=True`): the long system prompt is cached by Anthropic, so each turn processes fewer fresh tokens and responds faster.
 - **Short replies:** the prompt caps replies at about 30 words.
 - **Filler phrases:** "Let me pull that up" is spoken while a tool runs, so silence never feels dead.
-- **We measure part of it:** the dashboard shows *Response start* (`response_start_ms`) for every turn. It runs from the detected end of the lead's turn to the start of the reply, so the wait for turn detection and the network are not in it.
+- **We measure it:** the dashboard shows *Reply delay* for every turn, from the lead's last sound to Ava's first one. Hover over it to see the split: waiting to be sure the lead has finished, Deepgram, Claude, tools, Cartesia (`agent/metrics.py`). It is measured in the server, so the phone network's delay comes on top. A very short answer such as "yes" may show only the total.
+- **We can compare:** `leadagent.measure delay` has a scripted caller talk to the real services, so a change can be tested before and after.
 
 ### 2.3 Barge-in (interruptions)
 If the lead talks while Ava is speaking, Ava should stop at once. In Pipecat, when VAD detects the user speaking, it sends an **interruption frame** through the pipeline. TTS stops, queued audio is dropped, and the LLM's half-finished answer is marked `interrupted`. The transcript shows this, and the dashboard marks interrupted bubbles. Pipecat 1.x turns this on by default.
@@ -71,7 +72,7 @@ Pipecat is a Python framework for real-time voice agents. Everything is a **fram
 | Browser calling | **WebRTC** (Pipecat SmallWebRTC) | Talk to Ava from the browser mic with no phone number, so you can demo for free. |
 | Live call LLM | **Claude Haiku** | Fastest Claude, so lowest latency, and good at tool use. |
 | Summary LLM | **Claude Sonnet** | Smarter, for accurate structured extraction after the call. |
-| STT | **Deepgram Nova-3** | Low latency, accurate on phone audio, supports *keyterms* (we boost "SunPeak" and "solar"). |
+| STT | **Deepgram Nova-3** | Low latency, accurate on phone audio, supports *keyterms* (we boost "SunPeak" and "solar"). `DEEPGRAM_MODEL=flux-general-en-v1.5` switches to Flux, which also decides when the lead has finished, in place of Silero and the local turn model. |
 | TTS | **Cartesia** | Very low time-to-first-audio, natural voice. |
 | VAD | **Silero** | Free, local, accurate. |
 | Tests | **pytest, pytest-asyncio, respx** | respx fakes HTTP responses so integration tests never hit real APIs. |
@@ -206,8 +207,8 @@ transport.input → STT → user_agg → LLM → TTS → transport.output → re
 **Sample rates:** 8000 Hz for phone (phone audio is narrowband), 16000 Hz for browser.
 
 **Event hooks** turn pipeline activity into dashboard events:
-- `on_user_turn_stopped` → log the lead's line and start the latency timer
-- `on_assistant_turn_started` → stop the timer and emit `latency` (response_start_ms)
+- `on_user_turn_stopped` → log the lead's line
+- `on_latency_breakdown` → emit `latency` with the total and its parts
 - `on_assistant_turn_stopped` → log Ava's line, including whether she was interrupted
 - `on_audio_data` → append to the WAV file during the call; `recording_saved` follows at the end
 - `on_client_disconnected` → stop recording and cancel the pipeline

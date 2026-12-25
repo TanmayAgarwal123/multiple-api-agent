@@ -19,6 +19,7 @@ from pathlib import Path
 
 import httpx
 
+from leadagent import claude
 from leadagent.config import Settings
 
 Result = tuple[bool, str]
@@ -46,6 +47,22 @@ def check_anthropic(s: Settings) -> Result:
     if r.status_code == 404:
         return False, f"the key is right, but it cannot use the model {s.anthropic_call_model}"
     return _verdict(r, "works, and the account has credit")
+
+
+def check_bedrock(s: Settings) -> Result:
+    r = httpx.post(f"https://bedrock-mantle.{s.bedrock_region}.api.aws/anthropic/v1/messages", timeout=30,
+                   headers={"Authorization": f"Bearer {s.aws_bearer_token_bedrock}", "anthropic-version": "2023-06-01"},
+                   json={"model": claude.model_id(s, s.anthropic_call_model), "max_tokens": 1,
+                         "messages": [{"role": "user", "content": "Hi"}]})
+    if r.status_code == 401:
+        return False, "Bedrock refused this key; it may have expired (short-term keys last 12 hours at most)"
+    if r.status_code == 403:
+        return False, (f"Bedrock refused the request in {s.bedrock_region}. Either the key belongs to another region, or it "
+                       "lacks the permissions bedrock-mantle:CallWithBearerToken and bedrock-mantle:CreateInference, or "
+                       "the account has no access to the model yet")
+    if r.status_code == 404:
+        return False, f"{s.anthropic_call_model} is not available to this account in {s.bedrock_region}"
+    return _verdict(r, f"works in {s.bedrock_region}")
 
 
 def check_deepgram(s: Settings) -> Result:
@@ -126,7 +143,11 @@ class Service:
 
 PHONE = r"\+[1-9]\d{7,14}"
 SERVICES = [
-    Service("Anthropic", "talking to Ava", "https://platform.claude.com/keys/api-keys",
+    Service("Amazon Bedrock", "talking to Ava (Claude)", "https://console.aws.amazon.com/bedrock/home#/api-keys",
+            "Create an API key in the region us-east-1, or set BEDROCK_REGION in .env to the region you use.\n"
+            "  To use an Anthropic key instead, skip this one.",
+            {"AWS_BEARER_TOKEN_BEDROCK": r"\S{40,}"}, check_bedrock),
+    Service("Anthropic", "talking to Ava (Claude), without Bedrock", "https://platform.claude.com/keys/api-keys",
             "Create key, copy it. Then open Billing and add credit.", {"ANTHROPIC_API_KEY": r"sk-ant-\S+"},
             check_anthropic),
     Service("Deepgram", "talking to Ava", "https://console.deepgram.com",
@@ -207,6 +228,8 @@ def main(argv: list[str] | None = None, env: Path = Path(".env")) -> int:
     for service in SERVICES:
         s = Settings(_env_file=env)
         missing = [n for n in service.fields if not current(s, n)]
+        if missing and service.name in ("Amazon Bedrock", "Anthropic") and s.claude_ready:
+            continue  # one of the two is enough
         if missing and not only_check:
             print(f"\n{service.name}: needed for {service.needed_for}\n  {service.steps}\n  {service.url}")
             if input("  Press Enter to open the page, or type s to skip: ").strip().lower() == "s":

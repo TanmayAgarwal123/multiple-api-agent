@@ -1,5 +1,7 @@
 # Setup guide
 
+This is for the full agent on your computer. To run the live call on the public site, see [PUBLISH.md](PUBLISH.md).
+
 You can run the whole thing **today with zero accounts**: dry runs use the live
 OpenStreetMap + NREL APIs and mock the rest. Add accounts one at a time; the
 header pills on the dashboard flip from `mock` to `live` as each key is added.
@@ -7,7 +9,7 @@ header pills on the dashboard flip from `mock` to `live` as each key is added.
 | Level | What works | Accounts needed |
 |---|---|---|
 | 0 | Dashboard, compliance gate, **Dry run** end to end | none |
-| 1 | **Talk to Ava in your browser** (real voice) | Anthropic, Deepgram, Cartesia |
+| 1 | **Talk to Ava in your browser** (real voice) | Amazon Bedrock or Anthropic, Deepgram, Cartesia |
 | 2 | **Ava calls your real phone** | + Twilio, ngrok |
 | 3 | Real email / Slack / CRM / calendar delivery | + Resend, Slack, HubSpot, Cal.com |
 
@@ -30,7 +32,7 @@ To test the keys you already have:
 uv run python -m leadagent.keys --check
 ```
 
-It sends no email, Slack message or call. The Anthropic test costs a fraction of a cent. The sections below give the
+It sends no email, Slack message or call. The Claude test costs a fraction of a cent. The sections below give the
 same steps by hand.
 
 ---
@@ -78,7 +80,16 @@ uv run python -m leadagent.evals
 
 Put each key in `.env`, then restart the server.
 
-1. **Anthropic** (the LLM)
+1. **Claude** (the LLM), through **Amazon Bedrock** or Anthropic. One of the two is enough; with both, Bedrock is used.
+
+   With Bedrock:
+   1. Sign in at https://console.aws.amazon.com/bedrock, open **API keys** and generate a key. A short-term key is what AWS recommends,
+      but it lasts 12 hours at most. For a long-term key, set an expiry date.
+   2. Set `AWS_BEARER_TOKEN_BEDROCK=`. If you did not create it in us-east-1, also set `BEDROCK_REGION=`.
+   3. If the check reports a refusal, attach the policy **AmazonBedrockMantleInferenceAccess** to it
+      (**Manage in IAM Console → Permissions**), and the account needs access to Claude Haiku 5.5 and Sonnet 5.5.
+
+   With Anthropic:
    1. Sign in at https://platform.claude.com and open https://platform.claude.com/keys/api-keys.
    2. Click **Create key**, name it, and copy it. It starts with `sk-ant-` and is shown once.
    3. Open **Billing** and add credit.
@@ -92,7 +103,7 @@ Put each key in `.env`, then restart the server.
    2. Create a key, copy it, and set `CARTESIA_API_KEY=`. It starts with `sk_`.
    3. Optional: copy a voice's id from the playground into `CARTESIA_VOICE_ID=`.
 
-Restart the server. The `anthropic`, `deepgram` and `cartesia` pills turn green. Click
+Restart the server. The `claude`, `deepgram` and `cartesia` pills turn green. Click
 **Talk in browser** on *Demo Homeowner*, allow the microphone, and talk. Use headphones so
 Ava doesn't hear herself.
 
@@ -205,7 +216,7 @@ Start with `uv run python -m leadagent.keys --check`. It says which key is wrong
 |---|---|
 | The call connects, then a voice says a verb is not available on trial accounts | Upgrade the Twilio account. |
 | Phone rings, then silence | `PUBLIC_BASE_URL` must be the **https** ngrok URL, and the server must be restarted after changing it. |
-| "voice keys missing" | Set all three of the Anthropic, Deepgram and Cartesia keys. |
+| "voice keys missing" | Set a Claude key (Bedrock or Anthropic), a Deepgram key and a Cartesia key. |
 | The dashboard asks for a token | Use `API_TOKEN` from `.env`, or the contents of `data/api_token` if that is blank. |
 | "Too many attempts" | Ten wrong tokens in a minute lock sign-in. Wait a minute. |
 | Lead shows **blocked** | Hover the chips in the timeline. The compliance gate tells you which check failed (hours, DNC, consent, registry file, attempts today). |

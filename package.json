@@ -1,0 +1,13 @@
+{
+  "name": "ava-live",
+  "private": true,
+  "type": "module",
+  "description": "The function behind the live call on the showcase page. The agent itself is Python, in src/.",
+  "scripts": {
+    "test": "node --test netlify/live/live.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@netlify/blobs": "^11.1.15"
+  }
+}

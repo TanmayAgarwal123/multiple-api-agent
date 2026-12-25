@@ -155,7 +155,7 @@ def create_app(
             "agent": settings.agent_name,
             "voice_ready": settings.voice_ready,
             "voice": {
-                "anthropic": bool(settings.anthropic_api_key),
+                "claude": settings.claude_ready,
                 "deepgram": bool(settings.deepgram_api_key),
                 "cartesia": bool(settings.cartesia_api_key),
             },

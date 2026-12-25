@@ -42,7 +42,7 @@ def telephony() -> RecordingMockTelephony:
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     # _env_file=None: tests never read the developer's real .env
-    return Settings(_env_file=None, data_dir=tmp_path, force_mocks=True, anthropic_api_key="",
+    return Settings(_env_file=None, data_dir=tmp_path, force_mocks=True, anthropic_api_key="", aws_bearer_token_bedrock="",
                     api_token="test-token-0123456789abcdef")
 
 

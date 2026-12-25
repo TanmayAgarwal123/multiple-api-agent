@@ -1,0 +1,7 @@
+# The showcase page plus one function, /api/live, that holds the keys. See docs/PUBLISH.md.
+[build]
+  publish = "site"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
